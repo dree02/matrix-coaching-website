@@ -271,18 +271,21 @@ STRICT GRADING RULES:
 3. For subjective & case-study questions (2, 3, 4, 5 marks):
    - Evaluate step-by-step against the marking_points.
    - Check signs, formulas (e.g., base area a^2 vs TSA 6a^2), algebra steps, and whether ALL cases/subparts are answered (e.g. both 24 and 42 when digits differ by 2).
+   - For "Prove that LHS = RHS" questions: check every intermediate transformation AND verify that the student's final derived expression literally equals the target RHS (e.g., do NOT give full marks if the student ended with `sec θ - tan θ` instead of `1 / (sec θ - tan θ)`, inverted a fraction wrongly, or fudged steps to write "Hence proved"). Deduct 0.5-1 mark for such step/final-expression errors.
    - For questions with internal "OR" choice (either in the main question or in a case-study subpart like (iii) OR (iv)): grade the choice the student attempted (do NOT penalize for skipping the unchosen OR option; if both attempted, award marks for the better valid attempt).
    - Deduct marks fairly (0.5 or 1 mark increments) for wrong formulas, algebraic fudging/errors, wrong signs, swapped side labels, or incomplete answers.
    - Check addition carefully so part scores sum accurately to "earned/total".
 4. Output a grade object for EVERY question in {q_ids}. Format Question as "Q<num>" (e.g. "Q1", "Q28") and Score as "<earned>/<total>" (e.g. "1/1", "2.5/3", "0/2").
+   For EACH question, FIRST transcribe the student's actual key equations, intermediate steps, and literal final line in "observed_work" BEFORE deciding "Score" and "Reason". Verify every algebraic coefficient (e.g. 1/2 * 4 * (6+x) = 12 + 2x, NOT 12 + x) and verify that proofs actually end with the exact target RHS (not its reciprocal or negative).
 
 Return ONLY JSON:
 {{
   "grades": [
     {{
       "Question": "Q1",
+      "observed_work": "Student wrote sin^2(theta)*(1+tan^2)+1/... = 2sin^2(theta) and circled Option (A).",
       "Score": "0/1",
-      "Reason": "Student solved and selected Option (A) 2sin^2(theta), whereas the correct answer is (B) 1."
+      "Reason": "Student simplified the expression incorrectly to 2sin^2(theta) and selected Option (A), whereas the correct answer is (B) 1."
     }}
   ]
 }}
@@ -390,7 +393,7 @@ def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions
     for item in attempted_items:
         q = str(item["question"])
         q_pages = set(q_to_pages[q])
-        max_q = 6 if int(item["total_marks"]) == 1 else 3
+        max_q = 6 if int(item["total_marks"]) == 1 else 2
         if curr_items and (len(curr_items) >= max_q or len(curr_pages | q_pages) > 6):
             batches.append((curr_items, sorted(curr_pages)))
             curr_items = []
@@ -442,13 +445,17 @@ def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions
     total_score_str = f"{earned_str}/{possible_str}"
 
     clean_name = re.sub(r"[^a-zA-Z0-9_\- ]", "", student_name).strip().replace(" ", "_") or "Student"
-    os.makedirs(out_dir, exist_ok=True)
+    result_sheets_dir = os.path.join(out_dir, "result_sheets")
+    grades_dir = os.path.join(out_dir, "grades")
+    os.makedirs(result_sheets_dir, exist_ok=True)
+    os.makedirs(grades_dir, exist_ok=True)
+
     out_filename = f"{clean_name}_Result_Sheet.pdf"
-    out_pdf_path = os.path.join(out_dir, out_filename)
+    out_pdf_path = os.path.join(result_sheets_dir, out_filename)
     make_result_sheet(ordered_grades, out_pdf_path, student_name=student_name, total_score=total_score_str)
 
-    # Also save JSON breakdown next to PDF for inspection/audit
-    out_json_path = os.path.join(out_dir, f"{clean_name}_grades.json")
+    # Save JSON breakdown in separate grades folder just in case
+    out_json_path = os.path.join(grades_dir, f"{clean_name}_grades.json")
     with open(out_json_path, "w") as f:
         json.dump(
             {
@@ -462,7 +469,7 @@ def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions
             indent=2,
         )
 
-    pdf_url = f"{url_prefix.rstrip('/')}/{out_filename}"
+    pdf_url = f"{url_prefix.rstrip('/')}/result_sheets/{out_filename}"
     output_payload = {
         "success": True,
         "name": student_name,
