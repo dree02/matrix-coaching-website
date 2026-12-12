@@ -4,6 +4,7 @@ import json
 import re
 import time
 import math
+import shutil
 import threading
 import itertools
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -16,8 +17,6 @@ from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
-
-import shutil
 
 MODELS_PRIORITY = ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.8-flash"]
 
@@ -39,6 +38,14 @@ def next_api_key():
         return next(_key_cycle)
 
 
+def load_guidelines():
+    g_path = os.path.join(os.path.dirname(__file__), "grading_guidelines.md")
+    if os.path.exists(g_path):
+        with open(g_path, "r") as f:
+            return f.read().strip()
+    return ""
+
+
 def parse_json_safe(text):
     text = (text or "").strip()
     if text.startswith("```"):
@@ -56,10 +63,10 @@ def parse_json_safe(text):
     return None
 
 
-def call_gemini_vision(parts, max_attempts=7):
+def call_gemini_vision(parts, max_attempts=7, temp=0.1):
     """Call Gemini vision models with key rotation, short timeout, and model fallback."""
     last_err = None
-    for attempt in range(max_attempts):
+    for _ in range(max_attempts):
         api_key = next_api_key()
         client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=25000))
         for model_name in MODELS_PRIORITY:
@@ -67,9 +74,7 @@ def call_gemini_vision(parts, max_attempts=7):
                 resp = client.models.generate_content(
                     model=model_name,
                     contents=parts,
-                    config=types.GenerateContentConfig(
-                        temperature=0.1,
-                    ),
+                    config=types.GenerateContentConfig(temperature=temp),
                 )
                 parsed = parse_json_safe(resp.text)
                 if parsed is not None:
@@ -129,7 +134,7 @@ For EACH page, determine how many degrees CLOCKWISE it must be rotated so the ru
 - 180 = ruled lines are horizontal, text is upside-down.
 - 270 = ruled lines are vertical, top of sheet ("MATRIX ACADEMY" or red double header line) is on the RIGHT, handwriting runs top-to-bottom.
 
-Check every single page carefully (ignore outer paper aspect ratio, look only at the handwriting & ruled lines!).
+Check every single page carefully (ignore outer paper aspect ratio, look only at handwriting & ruled lines!).
 Return ONLY JSON:
 {{"rotations": {{{', '.join(f'"{n}": 270' for n in page_nums)}}}}}
 """
@@ -137,9 +142,10 @@ Return ONLY JSON:
         return res.get("rotations", {})
 
     with ThreadPoolExecutor(max_workers=4) as ex:
-        futures = []
-        for s in range(0, len(raw_paths), batch_size):
-            futures.append(ex.submit(process_grid, s, raw_paths[s : s + batch_size]))
+        futures = [
+            ex.submit(process_grid, s, raw_paths[s : s + batch_size])
+            for s in range(0, len(raw_paths), batch_size)
+        ]
         for fut in as_completed(futures):
             rot_map = fut.result()
             for k, v in rot_map.items():
@@ -154,17 +160,16 @@ Return ONLY JSON:
         out_fp = os.path.join(work_dir, f"page_{i+1:03d}.jpg")
         im = Image.open(fp)
         if cw_deg in (90, 180, 270):
-            # PIL rotate() is counter-clockwise
             im = im.rotate(360 - cw_deg, expand=True)
         im.save(out_fp, quality=88)
         upright_paths.append(out_fp)
     return upright_paths
 
 
-def index_pages_and_metadata(upright_paths, valid_questions):
-    """Map every question number to the exact page indices where it appears, plus extract Page 1 metadata."""
+def _run_index_pass(upright_paths, valid_questions):
+    """Single full indexing pass across overlapping 5-page chunks."""
     chunk_size = 5
-    stride = 4  # 1-page overlap catches multi-page continuations cleanly
+    stride = 4
     chunks = []
     for s in range(0, len(upright_paths), stride):
         e = min(len(upright_paths), s + chunk_size)
@@ -190,11 +195,12 @@ Valid question numbers for this test: [{q_list_str}].
 {meta_instr}
 
 For EACH page in {page_labels}, list EVERY question number whose solution starts, appears, or continues on that page.
-IMPORTANT RULES:
-- Look closely at circled or written question numbers in the left margin (e.g., 21, 22, 1, 2, 37, (i), etc.).
-- If a page begins mid-solution continuing a question from the previous page in this batch, include that question number on this page too!
-- If a question number is written/circled in the margin with NO solution written for it (completely blank space, only the question number), mark "blank": true for that question on that page.
-- Ignore crossed-out false starts if the student rewrote the question right below or on the next page, unless only crossed-out text exists.
+CRITICAL RULES:
+- Scan EVERY area of each page carefully: top-left corner right under the header, left margin, middle-right column, top-right corner, and bottom!
+- Students often write 2 columns of MCQs on a page (e.g., Q14, Q16, Q17, Q18 on left AND Q19, Q20 on right). Do NOT miss any question at the top margin or in the right half!
+- If a page begins mid-solution continuing a question from the previous page in this batch, include that question number on this page too.
+- If a question number is circled/written with ONLY blank lines below it (no solution), mark "blank": true.
+- Ignore crossed-out false starts if the student rewrote the question elsewhere, unless only crossed-out work exists.
 
 Return ONLY JSON:
 {{
@@ -217,7 +223,6 @@ Return ONLY JSON:
     student_name = "Student"
     phone_number = ""
     q_to_pages = {q: set() for q in valid_questions}
-    q_has_non_blank = {q: False for q in valid_questions}
 
     with ThreadPoolExecutor(max_workers=4) as ex:
         futures = [ex.submit(scan_chunk, s, e) for s, e in chunks]
@@ -236,56 +241,94 @@ Return ONLY JSON:
                     continue
                 for item in p_info.get("items", []):
                     q_id = re.sub(r"[^0-9]", "", str(item.get("question", "")))
-                    if q_id in q_to_pages:
-                        is_blank = bool(item.get("blank", False))
-                        if not is_blank:
-                            q_to_pages[q_id].add(p_num - 1)  # 0-based
-                            q_has_non_blank[q_id] = True
+                    if q_id in q_to_pages and not bool(item.get("blank", False)):
+                        q_to_pages[q_id].add(p_num - 1)
 
-    # Normalize to sorted lists; questions with no non-blank pages map to []
-    mapped = {}
-    for q in valid_questions:
-        mapped[q] = sorted(q_to_pages[q]) if q_has_non_blank[q] else []
-    return student_name, phone_number, mapped
+    return student_name, phone_number, q_to_pages
 
 
-def grade_question_batch(batch_items, page_indices, upright_paths):
-    """Grade a small batch of attempted questions strictly using the mapped page images."""
+def index_pages_and_metadata(upright_paths, valid_questions):
+    """Run two indexing passes and bridge numerical gaps so no top-corner/packed question is missed."""
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f1 = ex.submit(_run_index_pass, upright_paths, valid_questions)
+        f2 = ex.submit(_run_index_pass, upright_paths, valid_questions)
+        name1, phone1, map1 = f1.result()
+        name2, phone2, map2 = f2.result()
+
+    student_name = name1 if len(name1) >= len(name2) and name1 != "Student" else name2
+    phone_number = phone1 or phone2
+
+    # Union of non-blank pages across both independent indexing passes
+    q_to_pages = {q: sorted(map1[q] | map2[q]) for q in valid_questions}
+
+    # Gap-safety check: if any question is still unmapped, attach pages of immediate neighbors
+    # so the grading vision pass verifies whether it sits packed on those pages (e.g., Q14 near Q13/Q16)
+    unmapped_qs = [q for q in valid_questions if not q_to_pages[q]]
+    neighbor_checked = set()
+    for idx, q in enumerate(valid_questions):
+        if q in unmapped_qs:
+            candidate_pages = set()
+            for offset in (-2, -1, 1, 2):
+                ni = idx + offset
+                if 0 <= ni < len(valid_questions):
+                    candidate_pages.update(q_to_pages[valid_questions[ni]])
+            if candidate_pages:
+                q_to_pages[q] = sorted(candidate_pages)
+                neighbor_checked.add(q)
+
+    return student_name, phone_number, q_to_pages, neighbor_checked
+
+
+def grade_question_batch(batch_items, page_indices, upright_paths, guidelines_text, prior_disagreement=None):
+    """Grade a small batch of questions strictly using mapped page images + calibration guidelines."""
     parts = [make_image_part(upright_paths[idx]) for idx in page_indices]
     page_nums = [idx + 1 for idx in page_indices]
     key_json = json.dumps(batch_items, indent=2)
     q_ids = [str(item["question"]) for item in batch_items]
 
-    prompt = f"""You are a strict, fair CBSE Class 10 Mathematics examiner grading ONLY questions {q_ids}.
+    disagreement_note = ""
+    if prior_disagreement:
+        disagreement_note = f"""
+IMPORTANT RE-VERIFICATION NOTICE:
+Previous independent checks DISAGREED on one or more of these questions:
+{json.dumps(prior_disagreement, indent=2)}
+Inspect the handwritten pages line-by-line with extreme care to determine the true, indisputable score!
+"""
+
+    prompt = f"""You are a strict, accurate CBSE Class 10 Mathematics examiner grading ONLY questions {q_ids}.
 The attached images are Pages {page_nums} of the student's answer sheet (upright).
 
 Official Marking Scheme for these questions ONLY:
 {key_json}
 
+CALIBRATION GUIDELINES & PAST MISSES TO AVOID:
+{guidelines_text}
+{disagreement_note}
+
 STRICT GRADING RULES:
-1. Read the student's ACTUAL handwritten work and final answer/option on the attached pages carefully. Do NOT assume the student matched the answer key!
-2. For 1-mark MCQs / Assertion-Reason:
+1. Read the student's ACTUAL handwritten work and final answer/option on the attached pages carefully. Check BOTH left and right halves of crowded pages!
+2. If a question in {q_ids} is genuinely NOT solved on any of the attached pages (or only has a circled number with blank space), award "0/<total>" with Reason "Not attempted / left blank by student."
+3. For 1-mark MCQs / Assertion-Reason:
    - Award "1/1" ONLY if the student wrote/selected the exact right option or exact right final answer.
-   - If the student selected the wrong option or got the wrong value, award "0/1" and state what option/value the student wrote vs the correct answer.
-   - If the question number is written with no answer or is actually not present on these pages, award "0/1".
-3. For subjective & case-study questions (2, 3, 4, 5 marks):
-   - Evaluate step-by-step against the marking_points.
-   - Check signs, formulas (e.g., base area a^2 vs TSA 6a^2), algebra steps, and whether ALL cases/subparts are answered (e.g. both 24 and 42 when digits differ by 2).
-   - For "Prove that LHS = RHS" questions: check every intermediate transformation AND verify that the student's final derived expression literally equals the target RHS (e.g., do NOT give full marks if the student ended with `sec θ - tan θ` instead of `1 / (sec θ - tan θ)`, inverted a fraction wrongly, or fudged steps to write "Hence proved"). Deduct 0.5-1 mark for such step/final-expression errors.
-   - For questions with internal "OR" choice (either in the main question or in a case-study subpart like (iii) OR (iv)): grade the choice the student attempted (do NOT penalize for skipping the unchosen OR option; if both attempted, award marks for the better valid attempt).
-   - Deduct marks fairly (0.5 or 1 mark increments) for wrong formulas, algebraic fudging/errors, wrong signs, swapped side labels, or incomplete answers.
-   - Check addition carefully so part scores sum accurately to "earned/total".
-4. Output a grade object for EVERY question in {q_ids}. Format Question as "Q<num>" (e.g. "Q1", "Q28") and Score as "<earned>/<total>" (e.g. "1/1", "2.5/3", "0/2").
-   For EACH question, FIRST transcribe the student's actual key equations, intermediate steps, and literal final line in "observed_work" BEFORE deciding "Score" and "Reason". Verify every algebraic coefficient (e.g. 1/2 * 4 * (6+x) = 12 + 2x, NOT 12 + x) and verify that proofs actually end with the exact target RHS (not its reciprocal or negative).
+   - If the student selected the wrong option or got the wrong value, award "0/1" and state what option/value the student wrote vs expected.
+4. For subjective & case-study questions (2, 3, 4, 5 marks):
+   - Check EVERY intermediate algebraic line and coefficient carefully (e.g. (1/2)*4*(6+x) = 12 + 2x, NOT 12 + x).
+   - For "Prove that LHS = RHS" questions: literally verify the student's LAST derived expression before "H.P."/"Hence proved" equals the exact target RHS (e.g., if student ended with `sec θ - tan θ` instead of `1 / (sec θ - tan θ)` or wrongly inverted `LHS` to `1/LHS`, deduct 0.5-1 mark!).
+   - For internal "OR" choices: evaluate whichever choice the student attempted (if both attempted, award marks for the better valid attempt).
+   - Check that all cases/subparts are answered (e.g. both 24 and 42; both (18, 12) and (18, -12)).
+   - Check addition so part scores sum accurately to "earned/total".
+5. Output a grade object for EVERY question in {q_ids}. Format Question as "Q<num>" and Score as "<earned>/<total>".
+   FIRST write "observed_work" transcribing the student's exact key steps, option letter, and literal final line BEFORE deciding "Score" and "Reason".
+   Use plain readable text (avoid raw LaTeX $ delimiters in Reason).
 
 Return ONLY JSON:
 {{
   "grades": [
     {{
       "Question": "Q1",
-      "observed_work": "Student wrote sin^2(theta)*(1+tan^2)+1/... = 2sin^2(theta) and circled Option (A).",
+      "observed_work": "Student wrote sin^2(theta)*(1+tan^2)+1/... = 2sin^2(theta) and selected Option (A).",
       "Score": "0/1",
-      "Reason": "Student simplified the expression incorrectly to 2sin^2(theta) and selected Option (A), whereas the correct answer is (B) 1."
+      "Reason": "Incorrect simplification and wrong option selected. Student derived 2sin^2(theta) (Option A), whereas the correct answer is (B) 1."
     }}
   ]
 }}
@@ -293,6 +336,68 @@ Return ONLY JSON:
     parts.append(prompt)
     res = call_gemini_vision(parts)
     return res.get("grades", [])
+
+
+def build_batches(items, q_to_pages):
+    batches = []
+    curr_items = []
+    curr_pages = set()
+    for item in items:
+        q = str(item["question"])
+        q_pages = set(q_to_pages[q])
+        max_q = 5 if int(item["total_marks"]) == 1 else 2
+        if curr_items and (len(curr_items) >= max_q or len(curr_pages | q_pages) > 6):
+            batches.append((curr_items, sorted(curr_pages)))
+            curr_items = []
+            curr_pages = set()
+        curr_items.append(item)
+        curr_pages |= q_pages
+    if curr_items:
+        batches.append((curr_items, sorted(curr_pages)))
+    return batches
+
+
+def run_grading_pass(items_to_grade, q_to_pages, upright_paths, key_by_q, guidelines_text, disagreements=None):
+    batches = build_batches(items_to_grade, q_to_pages)
+    results = {}
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        futures = []
+        for b_items, b_pages in batches:
+            sub_disagree = None
+            if disagreements:
+                sub_disagree = {
+                    f"Q{it['question']}": disagreements[str(it["question"])]
+                    for it in b_items
+                    if str(it["question"]) in disagreements
+                } or None
+            futures.append(
+                ex.submit(grade_question_batch, b_items, b_pages, upright_paths, guidelines_text, sub_disagree)
+            )
+        for fut in as_completed(futures):
+            for g in fut.result():
+                q_num = re.sub(r"[^0-9]", "", str(g.get("Question", "")))
+                if q_num in key_by_q:
+                    results[q_num] = {
+                        "Question": f"Q{q_num}",
+                        "observed_work": str(g.get("observed_work", "")),
+                        "Score": str(g.get("Score", f"0/{key_by_q[q_num]['total_marks']}")).strip(),
+                        "Reason": str(g.get("Reason", "")).strip(),
+                    }
+    return results
+
+
+def normalize_score(score_str, total_m):
+    if "/" in str(score_str):
+        try:
+            e_val = float(str(score_str).split("/")[0].strip())
+            e_val = min(max(0.0, e_val), float(total_m))
+            e_str = f"{int(e_val)}" if e_val.is_integer() else f"{e_val:.1f}".rstrip("0").rstrip(".")
+            t_int = int(total_m) if float(total_m).is_integer() else total_m
+            return f"{e_str}/{t_int}", e_val
+        except ValueError:
+            pass
+    t_int = int(total_m) if float(total_m).is_integer() else total_m
+    return f"0/{t_int}", 0.0
 
 
 def make_result_sheet(grades, output_pdf_path, student_name="Student", total_score=""):
@@ -348,6 +453,8 @@ def grade_submission(pdf_path, key_path, out_dir, url_prefix):
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(line_buffering=True)
     init_key_cycle()
+    guidelines_text = load_guidelines()
+
     with open(key_path, "r") as f:
         answer_key = json.load(f)
 
@@ -356,89 +463,118 @@ def grade_submission(pdf_path, key_path, out_dir, url_prefix):
 
     work_dir = os.path.join(out_dir, f"_work_{int(time.time())}")
     try:
-        _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions, key_by_q)
+        _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions, key_by_q, guidelines_text)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
-def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions, key_by_q):
+def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions, key_by_q, guidelines_text):
     sys.stderr.write("1. Rendering PDF pages...\n")
     raw_paths = render_pdf_pages(pdf_path, work_dir)
 
     sys.stderr.write(f"2. Auto-orienting {len(raw_paths)} pages...\n")
     upright_paths = detect_and_fix_orientation(raw_paths, work_dir)
 
-    sys.stderr.write("3. Indexing questions and extracting student info...\n")
-    student_name, phone, q_to_pages = index_pages_and_metadata(upright_paths, valid_questions)
-    sys.stderr.write(f"   Student: {student_name}, mapped {sum(1 for v in q_to_pages.values() if v)}/{len(valid_questions)} questions\n")
+    sys.stderr.write("3. Dual-pass indexing questions & checking neighbor gaps...\n")
+    student_name, phone, q_to_pages, neighbor_checked = index_pages_and_metadata(upright_paths, valid_questions)
+    sys.stderr.write(f"   Student: {student_name}, mapped {len(valid_questions) - len(neighbor_checked)} direct + {len(neighbor_checked)} neighbor-verified\n")
 
-    # Separate unattempted vs attempted questions
-    final_grades = {}
-    attempted_items = []
+    # Questions with mapped pages (direct or neighbor-verified)
+    base_grades = {}
+    items_to_grade = []
     for q in valid_questions:
         total_m = key_by_q[q]["total_marks"]
         if not q_to_pages[q]:
-            final_grades[q] = {
+            base_grades[q] = {
                 "Question": f"Q{q}",
+                "observed_work": "No pages mapped.",
                 "Score": f"0/{total_m}",
                 "Reason": "Not attempted / left blank by student.",
             }
         else:
-            attempted_items.append(key_by_q[q])
+            items_to_grade.append(key_by_q[q])
 
-    # Build compact evaluation batches: up to 5 questions or up to 6 pages per batch
-    batches = []
-    curr_items = []
-    curr_pages = set()
-    for item in attempted_items:
-        q = str(item["question"])
-        q_pages = set(q_to_pages[q])
-        max_q = 6 if int(item["total_marks"]) == 1 else 2
-        if curr_items and (len(curr_items) >= max_q or len(curr_pages | q_pages) > 6):
-            batches.append((curr_items, sorted(curr_pages)))
-            curr_items = []
-            curr_pages = set()
-        curr_items.append(item)
-        curr_pages |= q_pages
-    if curr_items:
-        batches.append((curr_items, sorted(curr_pages)))
+    # Run 1
+    sys.stderr.write(f"4. Verification Run 1 ({len(items_to_grade)} questions)...\n")
+    run_prev = dict(base_grades)
+    run_prev.update(run_grading_pass(items_to_grade, q_to_pages, upright_paths, key_by_q, guidelines_text))
 
-    sys.stderr.write(f"4. Grading {len(attempted_items)} attempted questions in {len(batches)} focused batches...\n")
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        futures = [ex.submit(grade_question_batch, b_items, b_pages, upright_paths) for b_items, b_pages in batches]
-        for fut in as_completed(futures):
-            for g in fut.result():
-                q_num = re.sub(r"[^0-9]", "", str(g.get("Question", "")))
-                if q_num in key_by_q:
-                    final_grades[q_num] = {
-                        "Question": f"Q{q_num}",
-                        "Score": str(g.get("Score", f"0/{key_by_q[q_num]['total_marks']}")),
-                        "Reason": str(g.get("Reason", "")),
-                    }
+    # Run 2 (full independent second check)
+    sys.stderr.write(f"5. Verification Run 2 (full double-check of all {len(items_to_grade)} questions)...\n")
+    run_curr = dict(base_grades)
+    run_curr.update(run_grading_pass(items_to_grade, q_to_pages, upright_paths, key_by_q, guidelines_text))
 
-    # Ensure every question has a record in numerical order
+    run_history = []
+    for r_idx, r_map in enumerate([run_prev, run_curr], start=1):
+        run_history.append({
+            "run": r_idx,
+            "scores": {q: normalize_score(r_map[q]["Score"], key_by_q[q]["total_marks"])[0] for q in valid_questions if q in r_map}
+        })
+
+    # Check if 2 consecutive runs match on every single question; resolve any disagreements until 2 consecutive runs match
+    max_rounds = 4
+    round_num = 2
+    converged = False
+    while round_num <= max_rounds:
+        disagreed_qs = []
+        disagreement_details = {}
+        for q in valid_questions:
+            s_prev = normalize_score(run_prev.get(q, {}).get("Score", "0"), key_by_q[q]["total_marks"])[0]
+            s_curr = normalize_score(run_curr.get(q, {}).get("Score", "0"), key_by_q[q]["total_marks"])[0]
+            if s_prev != s_curr:
+                disagreed_qs.append(q)
+                disagreement_details[q] = {
+                    "previous_run": {"Score": s_prev, "Reason": run_prev.get(q, {}).get("Reason", "")},
+                    "latest_run": {"Score": s_curr, "Reason": run_curr.get(q, {}).get("Reason", "")},
+                }
+
+        if not disagreed_qs:
+            converged = True
+            sys.stderr.write(f"   CONVERGED after {round_num} consecutive runs: all {len(valid_questions)} questions match!\n")
+            break
+
+        if round_num == max_rounds:
+            sys.stderr.write(f"   Reached max rounds ({max_rounds}); remaining differences on {disagreed_qs}\n")
+            break
+
+        round_num += 1
+        sys.stderr.write(f"6. Disagreement on {disagreed_qs} -> Running tie-breaker check (Run {round_num})...\n")
+        retry_items = [key_by_q[q] for q in disagreed_qs]
+        resolved = run_grading_pass(
+            retry_items, q_to_pages, upright_paths, key_by_q, guidelines_text, disagreements=disagreement_details
+        )
+        run_prev = dict(run_curr)
+        run_curr = dict(run_curr)
+        run_curr.update(resolved)
+        run_history.append({
+            "run": round_num,
+            "rechecked": disagreed_qs,
+            "scores": {q: normalize_score(run_curr[q]["Score"], key_by_q[q]["total_marks"])[0] for q in disagreed_qs if q in run_curr}
+        })
+
     ordered_grades = []
     earned_total = 0.0
     possible_total = 0.0
     for q in valid_questions:
         total_m = float(key_by_q[q]["total_marks"])
         possible_total += total_m
-        g = final_grades.get(
+        g = run_curr.get(
             q,
             {
                 "Question": f"Q{q}",
+                "observed_work": "",
                 "Score": f"0/{key_by_q[q]['total_marks']}",
                 "Reason": "Not graded / missing.",
             },
         )
-        ordered_grades.append(g)
-        score_str = str(g.get("Score", ""))
-        if "/" in score_str:
-            try:
-                e_val = float(score_str.split("/")[0].strip())
-                earned_total += min(max(0.0, e_val), total_m)
-            except ValueError:
-                pass
+        norm_score, e_val = normalize_score(g.get("Score", "0"), total_m)
+        earned_total += e_val
+        ordered_grades.append({
+            "Question": f"Q{q}",
+            "Score": norm_score,
+            "Reason": str(g.get("Reason", "")).strip(),
+            "observed_work": str(g.get("observed_work", "")).strip(),
+        })
 
     earned_str = f"{int(earned_total)}" if earned_total.is_integer() else f"{earned_total:.1f}".rstrip("0").rstrip(".")
     possible_str = f"{int(possible_total)}" if possible_total.is_integer() else f"{possible_total}"
@@ -454,7 +590,6 @@ def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions
     out_pdf_path = os.path.join(result_sheets_dir, out_filename)
     make_result_sheet(ordered_grades, out_pdf_path, student_name=student_name, total_score=total_score_str)
 
-    # Save JSON breakdown in separate grades folder just in case
     out_json_path = os.path.join(grades_dir, f"{clean_name}_grades.json")
     with open(out_json_path, "w") as f:
         json.dump(
@@ -462,7 +597,10 @@ def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions
                 "student_name": student_name,
                 "phone": phone,
                 "total_score": total_score_str,
+                "converged_two_consecutive_runs": converged,
+                "total_runs": round_num,
                 "page_map": q_to_pages,
+                "run_history": run_history,
                 "grades": ordered_grades,
             },
             f,
@@ -477,6 +615,8 @@ def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions
         "score": total_score_str,
         "totalMarks": possible_total,
         "pdfUrl": pdf_url,
+        "converged": converged,
+        "runs": round_num,
         "whatsappStatus": "ready",
     }
     print(json.dumps(output_payload))
