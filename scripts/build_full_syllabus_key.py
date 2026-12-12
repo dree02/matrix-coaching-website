@@ -138,7 +138,7 @@ FULL_ANSWER_KEY = [
   },
   {
     "question": "17",
-    "correct_answer": "(C) 2/225 [or (B) 4/225 per paper printing]",
+    "correct_answer": "(C) 2/225",
     "marking_points": [
       "Total 3-digit numbers = 900. Consecutive descending digits: 987, 876, 765, 654, 543, 432, 321, 210 (8 cases). P = 8/900 = 2/225."
     ],
@@ -146,9 +146,9 @@ FULL_ANSWER_KEY = [
   },
   {
     "question": "18",
-    "correct_answer": "(A) 60°",
+    "correct_answer": "(B) 30°",
     "marking_points": [
-      "In ∆PAB, PA = PB => ∠PAB = ∠PBA = (180° - 30°)/2 = 75°. AC || PB => ∠BAC = ∠PBA = 75° and alternate interior angles give ∠ABC = 60°."
+      "In ∆PAB, PA = PB => ∠PAB = ∠PBA = (180° - 30°)/2 = 75°. By alternate segment theorem, ∠ACB = ∠PBA = 75°. Since AC || PB, ∠CAB = ∠PBA = 75°. In ∆ABC, ∠ABC = 180° - 75° - 75° = 30°."
     ],
     "total_marks": 1
   },
@@ -181,38 +181,38 @@ FULL_ANSWER_KEY = [
   },
   {
     "question": "22",
-    "correct_answer": "Ratio = 1:1, Coordinates of point of division = (-3/2, 0)",
+    "correct_answer": "Ratio = 1:1, Point P = (-3/2, 0) [OR: P = (-2/7, -20/7)]",
     "marking_points": [
       "Point on x-axis has y = 0. Section formula: y = (k(5) + 1(-5))/(k + 1) = 0 => 5k - 5 = 0 => k = 1 (Ratio 1:1). [1 Mark]",
       "x-coordinate = (1(-4) + 1(1))/(1 + 1) = -3/2. Point is (-3/2, 0). [1 Mark]",
-      "(OR Alternative: AP:PB = 3:4 => P divides AB in 3:4, coordinates P = (-5/7, -20/7))"
+      "(OR Alternative: AP = (3/7)AB => AP:PB = 3:4. P = ((3(2)+4(-2))/7, (3(-4)+4(-2))/7) = (-2/7, -20/7) [2 Marks])"
     ],
     "total_marks": 2
   },
   {
     "question": "23",
-    "correct_answer": "Radius of circle = 2 cm",
+    "correct_answer": "x = 6, y = 3",
     "marking_points": [
-      "Using tangent properties: Area(∆ABC) = (1/2) × r × (AB + BC + CA). [1 Mark]",
-      "Or using in-radius formula for right triangle: r = (a + b - c)/2 = (6 + 8 - 10)/2 = 4/2 = 2 cm. [1 Mark]"
+      "Diagonals of a parallelogram bisect each other, so Midpoint of AC = Midpoint of BD: ((1 + x)/2, (2 + 6)/2) = ((4 + 3)/2, (y + 5)/2). [1 Mark]",
+      "Equating coordinates: (1 + x)/2 = 7/2 => x = 6; (2 + 6)/2 = (y + 5)/2 => y + 5 = 8 => y = 3. [1 Mark]"
     ],
     "total_marks": 2
   },
   {
     "question": "24",
-    "correct_answer": "Proof shown: (sin A + cos A)(tan A + cot A) = sec A + cosec A",
+    "correct_answer": "A = 45°, B = 15°",
     "marking_points": [
-      "Convert tan A + cot A to sin A/cos A + cos A/sin A = (sin²A + cos²A)/(sin A cos A) = 1/(sin A cos A). [1 Mark]",
-      "(sin A + cos A)/(sin A cos A) = 1/cos A + 1/sin A = sec A + cosec A = RHS. [1 Mark]"
+      "tan(A + B) = √3 => A + B = 60°; sin(A - B) = 1/2 => A - B = 30°. [1 Mark]",
+      "Adding equations: 2A = 90° => A = 45°, and B = 60° - 45° = 15°. [1 Mark]"
     ],
     "total_marks": 2
   },
   {
     "question": "25",
-    "correct_answer": "Perimeter of sector = 2r + l = 2(10.5) + 22 = 43 cm",
+    "correct_answer": "(i) 10/11, (ii) 1/11 [or 9/10, 1/10 if 1 & 90 included]",
     "marking_points": [
-      "Length of arc l = (θ/360°) × 2πr = (120°/360°) × 2 × (22/7) × 10.5 = (1/3) × 66 = 22 cm. [1 Mark]",
-      "Perimeter = length of arc + 2r = 22 + 2(10.5) = 22 + 21 = 43 cm. [1 Mark]"
+      "Strictly between 1 and 90 (2 to 89): Total discs = 88. (i) Two-digit numbers (10 to 89) = 80 => P = 80/88 = 10/11. [1 Mark]",
+      "(ii) Perfect squares between 1 and 90 (4, 9, 16, 25, 36, 49, 64, 81) = 8 => P = 8/88 = 1/11. (Note: if 1 to 90 inclusive, 81/90 = 9/10 and 9/90 = 1/10.) [1 Mark]"
     ],
     "total_marks": 2
   },
