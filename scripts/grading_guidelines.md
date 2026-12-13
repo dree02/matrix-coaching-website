@@ -42,7 +42,7 @@ This document is loaded automatically by `grade_paper.py` on every grading run s
 
 9. **Deterministic Partial-Credit Anchors for Failed Proofs / Trigonometry (prevents oscillation):**
    - For Q28 (`Prove that (sin θ - cos θ + 1)/(sin θ + cos θ - 1) = 1/(sec θ - tan θ)`): if the student divides by `sin θ` instead of `cos θ` (getting `1 - cot θ + cosec θ`), gets stuck, and never proves RHS, award strictly **`0.5/3`** (for valid trig conversion attempt, no rubric milestones completed).
-   - For Q33 (5 marks height & distance): if the student draws a correct figure with `h = 3600√3` and angles `60°, 30°`, writes `tan 60° = √3, tan 30° = 1/√3`, but sets up wrong fractions (`√3/x = 3600√3/30` or `x = 1/120`), award strictly **`1/5`** (1 mark for diagram, 0 for broken ratios/calculations).
+   - For Q33 (5 marks height & distance): if the student draws a correct figure with `h = 3600√3` and angles `60°, 30°`, writes `tan 60° = √3, tan 30° = 1/√3`, but sets up wrong fractions (`√3/x = 3600√3/30` or `x = 1/120`), OR swaps/inverts trig values (`tan 60° = 1/√3` and `tan 30° = √3`) to fudge `10800 - 3600 = 7200` and `240 m/s`, award strictly **`1/5`** (1 mark for diagram, 0 for broken/swapped ratios and fudged calculations).
 
 10. **Q26 (`√2 + √3` Irrationality Proof):**
     - The question explicitly gives `√6` is irrational and requires squaring `√2 + √3 = p/q` to isolate `√6`. If the student instead proves `√2` is irrational and then claims *"sum of two irrationals is always irrational"* (which is mathematically false), award strictly **`1/3`** (1 mark for `√2` irrational proof attempt, 0 for invalid sum claim).
@@ -52,7 +52,9 @@ This document is loaded automatically by `grade_paper.py` on every grading run s
     - Split 5 marks cleanly: Mode (`2.5M`: modal class `30-35`, formula, `30.62` or `30.63`), Mean (`2M`: `xi`, `Σfi xi`, `Mean = 29.2`), Interpretation (`0.5M`). If student correctly calculates `Mode = 30.62/30.63` and builds a partial `xi`/`fi xi` table without finishing Mean/interpretation, award strictly **`3/5`**.
 
 12. **Case-Study / Subpart Arithmetic Sum & Scratched-Out Work (Q36–Q38):**
-    - Always check your own subpart arithmetic before outputting `Score`: `Score` MUST equal the exact sum of marks awarded to `(i) + (ii) + (iii)/(iv)`. Never award `0/2` for part `(iii)` and then write `1 + 1 + 1 = 3/4`; `1 + 1 + 0 = 2/4`!
+    - Always check your own subpart arithmetic before outputting `Score`: `Score` MUST equal the exact sum of marks awarded to `(i) + (ii) + (iii)/(iv)`. Examples:
+      - Q36: `(i) 0/1 + (ii) 0/1 + (iii) 2/2 = 2/4` (NEVER write `3/4`!).
+      - Q38: `(i) 1/1 + (ii) 1/1 + (iii) 0/2 = 2/4` (NEVER write `3/4`!).
     - For Q38 `(iii)` (`2 marks`, shadow of tower = `60 m` via sun ratio `20/12 = 5/3`): if the student only writes a crossed-out/scratched expression like `(100 / 1.67)` without computing `60 m`, award strictly **`0/2`** (leaving `(i) 1/1 + (ii) 1/1 + (iii) 0/2 = 2/4`).
 
 ## Audit History
@@ -67,3 +69,14 @@ This document is loaded automatically by `grade_paper.py` on every grading run s
 - **2026-12-13 (Batch 2 cont. — Scans 9–14):**
   - Caught Q34 `OR` option (`15-20..50-55` Mode & Mean) misgraded on `Shreyank Nagar`, Q26 invalid `"sum of two irrationals"` proof on `Atharv Raghav`, and Q38 subpart sum mismatch (`1 + 1 + 0 = 3/4` instead of `2/4` or `3/4` consistently) + cursive `Atharv` misread.
   - Fix applied: Added Rules 10–12 (`Q26`, `Q34 OR`, `Q36–Q38` subpart sum & scratched work); all 14 sheets converged cleanly across 2 consecutive runs.
+- **2026-12-13 (Batch 3 — Scans 15–19):**
+  - Caught Q33 swapped trig fudge (`tan 60° = 1/√3`, `tan 30° = √3` -> `240 m/s`) oscillating `1/5..5/5`, Q36 subpart sum slip (`0/1 + 0/1 + 2/2 = 3/4` instead of `2/4`), and incomplete Q22/Q35 hallucination on `Tejas` (`student_scan_15.pdf`); also caught Q35 missing page double-counting Q33 (`+5` marks) and Q37 `(iv)` wrong formula (`1418.4` given `4/4`) on `Ram Arora` (`student_scan_16.pdf`).
+  - Fix applied: Added Strict Question-Topic Match rule (never double-count neighbor Q33 as Q35), Reason-before-Score ordering, and explicit anti-hallucination literal-transcription rule.
+
+13. **Strict Question-Topic Match & Literal Number Verification:**
+    - NEVER treat another question's solution attached via neighbor pages as the target question (e.g., if `page_map["35"]` includes Q33's pages and Q35 inscribed-circle `r=4` is not solved anywhere, Q35 = **`0/5`**!).
+    - In `Q37 (iv)`: if student writes wrong hemisphere formula `6a^2 - πr^2 + 3πr^2 = 6a^2 + 2πr^2 = 1418.4 cm^2`, NEVER pretend it equals `877.86 cm^2`; award `0/2` for subpart `(iv)`.
+    - In `Q35`: if student stops at unsimplified/wrong Heron's expression (e.g. writes `s = 14x` instead of `x + 14`, or multiplies sub-triangle areas as `(8+x) × 14 × (6+x)` instead of adding them, never solving `x = 7`), award strictly **`1/5`** (1 mark for tangent lengths/diagram setup, 0 for broken perimeter & area algebra), NEVER `5/5`.
+    - In `Q33`: literally verify `tan 60°` and `tan 30°` ratios written by student (`tan 60° = 1/√3` is WRONG -> strictly `1/5` even if `240 m/s` appears at the end).
+    - In `Q31`: if student writes `x = 8y` instead of `y^2 = 8x` and gets `7y^2 = 180` / `y^2 = 180/7`, award strictly **`0/3`**, NEVER `3/3`.
+    - In `Q23`: literally verify final boxed values (`x = 7, y = 2` is WRONG for both coordinates -> max **`1/2`** for midpoint setup, NEVER `2/2`).

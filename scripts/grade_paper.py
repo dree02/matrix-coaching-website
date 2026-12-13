@@ -22,20 +22,33 @@ MODELS_PRIORITY = ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.8-fla
 
 _key_lock = threading.Lock()
 _key_cycle = None
+_all_keys = []
+_key_cooldown = {}
 
 
 def init_key_cycle():
-    global _key_cycle
+    global _key_cycle, _all_keys
     keys_file = os.path.join(os.path.dirname(__file__), "api_keys.txt")
     with open(keys_file, "r") as f:
         keys = [line.strip() for line in f if line.strip()]
+    _all_keys = keys
     _key_cycle = itertools.cycle(keys)
     return len(keys)
 
 
 def next_api_key():
+    now = time.time()
     with _key_lock:
+        for _ in range(max(1, len(_all_keys))):
+            k = next(_key_cycle)
+            if _key_cooldown.get(k, 0) <= now:
+                return k
         return next(_key_cycle)
+
+
+def mark_key_cooldown(api_key, seconds=65.0):
+    with _key_lock:
+        _key_cooldown[api_key] = time.time() + seconds
 
 
 def load_guidelines():
@@ -72,9 +85,9 @@ def call_gemini_vision(parts, max_attempts=7, temp=0.1, fast_mode=False):
         retry_options=types.HttpRetryOptions(attempts=1),
     )
     if fast_mode:
-        schedule = [("gemini-flash-lite-latest", 4), ("gemini-3.5-flash-lite", 3), ("gemini-3.1-flash-lite", 2)]
+        schedule = [("gemini-flash-lite-latest", 6), ("gemini-3.5-flash-lite", 5), ("gemini-3.1-flash-lite", 3)]
     else:
-        schedule = [("gemini-3.5-flash-lite", 4), ("gemini-flash-lite-latest", 3), ("gemini-3.1-flash-lite", 3), ("gemini-3.8-flash", 2)]
+        schedule = [("gemini-3.5-flash-lite", 7), ("gemini-3.1-flash-lite", 5), ("gemini-flash-lite-latest", 4), ("gemini-3.8-flash", 2)]
     for model_name, tries in schedule:
         for attempt_idx in range(tries):
             api_key = next_api_key()
@@ -94,7 +107,11 @@ def call_gemini_vision(parts, max_attempts=7, temp=0.1, fast_mode=False):
                 err_str = str(e)[:120]
                 last_err = f"{model_name} (key ...{api_key[-4:]}): {err_str}"
                 sys.stderr.write(f"   [retry] {last_err}\n")
-                time.sleep(3.0 if "429" in err_str else 0.5)
+                if "429" in err_str:
+                    mark_key_cooldown(api_key, 120.0)
+                    time.sleep(0.5)
+                else:
+                    time.sleep(0.5)
     raise RuntimeError(f"All Gemini attempts failed: {last_err}")
 
 
@@ -329,17 +346,19 @@ CALIBRATION GUIDELINES & PAST MISSES TO AVOID:
 STRICT GRADING RULES:
 1. Read the student's ACTUAL handwritten work and final answer/option on the attached pages carefully. Check BOTH left and right halves of crowded pages!
 2. If a question in {q_ids} is genuinely NOT solved on any of the attached pages (or only has a circled number with blank space), award "0/<total>" with Reason "Not attempted / left blank by student."
+   - STRICT QUESTION-TOPIC MATCH: NEVER grade a different question's solution (e.g., do NOT grade Q33's `3600*sqrt(3)` / `240 m/s` solution as Q35!). Every grade must strictly match the exact question problem in the Official Marking Scheme; if that problem's work is missing, award "0/<total>".
 3. For 1-mark MCQs / Assertion-Reason:
    - Award "1/1" ONLY if the student wrote/selected the exact right option or exact right final answer.
    - If the student selected the wrong option or got the wrong value, award "0/1" and state what option/value the student wrote vs expected.
 4. For subjective & case-study questions (2, 3, 4, 5 marks):
-   - Check EVERY intermediate algebraic line and coefficient carefully (e.g. (1/2)*4*(6+x) = 12 + 2x, NOT 12 + x).
+   - Check EVERY intermediate algebraic line, trig ratio (`tan 60° = √3`, `tan 30° = 1/√3`), and coefficient carefully (e.g. `(1/2)*4*(6+x) = 12 + 2x`, NOT `12 + x`). Copy any boxed/final values literally verbatim (`x = 7, y = 2`) before checking correctness!
    - For "Prove that LHS = RHS" questions: literally verify the student's LAST derived expression before "H.P."/"Hence proved" equals the exact target RHS (e.g., if student ended with `sec θ - tan θ` instead of `1 / (sec θ - tan θ)` or wrongly inverted `LHS` to `1/LHS`, deduct 0.5-1 mark!).
    - For internal "OR" choices: evaluate whichever choice the student attempted (if both attempted, award marks for the better valid attempt).
    - Check that all cases/subparts are answered (e.g. both 24 and 42; both (18, 12) and (18, -12)).
-   - Check addition so part scores sum accurately to "earned/total".
+   - Check addition so subpart scores sum accurately to "earned/total".
+   - ANTI-HALLUCINATION RULE: In "observed_work", copy ONLY what is literally handwritten in the attached images! NEVER autocomplete or invent steps/answers from the marking scheme (e.g., do NOT claim "student solved x = 7 / S10 = 3750 / k = 1" if the student's handwriting actually stopped earlier or wrote a different number!).
 5. Output a grade object for EVERY question in {q_ids}. Format Question as "Q<num>" and Score as "<earned>/<total>".
-   FIRST write "observed_work" transcribing the student's exact key steps, option letter, and literal final line BEFORE deciding "Score" and "Reason".
+   FIRST write "observed_work" transcribing the student's exact key steps, option letter, and literal final line, THEN write "Reason" (computing exact subpart sum), and LAST write "Score" matching "Reason".
    Use plain readable text (avoid raw LaTeX $ delimiters in Reason).
 
 Return ONLY JSON:
@@ -348,8 +367,8 @@ Return ONLY JSON:
     {{
       "Question": "Q1",
       "observed_work": "Student wrote sin^2(theta)*(1+tan^2)+1/... = 2sin^2(theta) and selected Option (A).",
-      "Score": "0/1",
-      "Reason": "Incorrect simplification and wrong option selected. Student derived 2sin^2(theta) (Option A), whereas the correct answer is (B) 1."
+      "Reason": "Incorrect simplification and wrong option selected. Student derived 2sin^2(theta) (Option A), whereas the correct answer is (B) 1.",
+      "Score": "0/1"
     }}
   ]
 }}
