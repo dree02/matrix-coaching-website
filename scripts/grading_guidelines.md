@@ -33,8 +33,8 @@ This document is loaded automatically by `grade_paper.py` on every grading run s
 7. **Case-Study Subparts & Wrong Geometric Formulas (e.g. Q36, Q37):**
    - Read exact formula requested: e.g. Q37(i) asks for **base area** of cube (`a² = 144 cm²`), NOT total surface area (`6a² = 864 cm²`) -> `0/1` for Q37(i).
    - For internal `OR` subparts (`(iii)` OR `(iv)`), if the student attempts both, award full marks for the better valid attempt.
-   - If a later subpart `(ii)` depends directly on a wrong value from `(i)` (e.g., `1500 - 550 = 950` instead of `3750 - 550 = 3200`), verify strict CBSE marking (`0/1` when completely wrong arithmetic/formula carried from `(i)`).
-   - Never award marks for an incomplete case study subpart where the student only writes `a_n = 4n - 10`, lists `a1, a2, a3`, and stops without computing `S_16` (`0.5/2` max for partial setup, NEVER `2/2` or `4/4`).
+   - If a later subpart `(ii)` depends directly on a wrong value from `(i)` (e.g., `1500 - 550 = 950` or `600 - 550 = 50` instead of `3750 - 550 = 3200`), verify strict CBSE marking (`0/1` with NO error-carried-forward half-mark when `(i)` used the wrong formula).
+   - If the student writes ONLY the generic formula `Sn = n/2[2a+(n-1)d]` in Q36(iii) without finding `a, d` or substituting values, award strictly `0/2` (`0/4` total if `(i)` and `(ii)` are also wrong). Never award marks for an incomplete subpart where the student only lists `a1, a2, a3` and stops without computing `S_16` (`0.5/2` max for partial setup, NEVER `2/2` or `4/4`).
 
 8. **Next-Page Unnumbered Continuations & Nonsense Proofs (e.g. Radhika Q27/Q30, Rohit Q29):**
    - Students frequently finish a question on the top half of the next page without repeating the question number (e.g. Q27 roots on Page 10, sum/product verification on top of Page 11). Always inspect the continuation page when evaluating the last question of a page.
@@ -43,6 +43,17 @@ This document is loaded automatically by `grade_paper.py` on every grading run s
 9. **Deterministic Partial-Credit Anchors for Failed Proofs / Trigonometry (prevents oscillation):**
    - For Q28 (`Prove that (sin θ - cos θ + 1)/(sin θ + cos θ - 1) = 1/(sec θ - tan θ)`): if the student divides by `sin θ` instead of `cos θ` (getting `1 - cot θ + cosec θ`), gets stuck, and never proves RHS, award strictly **`0.5/3`** (for valid trig conversion attempt, no rubric milestones completed).
    - For Q33 (5 marks height & distance): if the student draws a correct figure with `h = 3600√3` and angles `60°, 30°`, writes `tan 60° = √3, tan 30° = 1/√3`, but sets up wrong fractions (`√3/x = 3600√3/30` or `x = 1/120`), award strictly **`1/5`** (1 mark for diagram, 0 for broken ratios/calculations).
+
+10. **Q26 (`√2 + √3` Irrationality Proof):**
+    - The question explicitly gives `√6` is irrational and requires squaring `√2 + √3 = p/q` to isolate `√6`. If the student instead proves `√2` is irrational and then claims *"sum of two irrationals is always irrational"* (which is mathematically false), award strictly **`1/3`** (1 mark for `√2` irrational proof attempt, 0 for invalid sum claim).
+
+11. **Q34 OR (`15-20..50-55` Teacher-Student Ratio — Mode & Mean):**
+    - Remember Q34 has an **`OR`** choice (`Classes 15-20 to 50-55, fi = 3, 8, 9, 10, 3, 0, 0, 2`, total `35`, `Mode = 30.63`, `Mean = 29.2`)! NEVER give `0/5` claiming "student didn't solve missing frequencies `f1, f2`" when the student attempted the `OR` option!
+    - Split 5 marks cleanly: Mode (`2.5M`: modal class `30-35`, formula, `30.62` or `30.63`), Mean (`2M`: `xi`, `Σfi xi`, `Mean = 29.2`), Interpretation (`0.5M`). If student correctly calculates `Mode = 30.62/30.63` and builds a partial `xi`/`fi xi` table without finishing Mean/interpretation, award strictly **`3/5`**.
+
+12. **Case-Study / Subpart Arithmetic Sum & Scratched-Out Work (Q36–Q38):**
+    - Always check your own subpart arithmetic before outputting `Score`: `Score` MUST equal the exact sum of marks awarded to `(i) + (ii) + (iii)/(iv)`. Never award `0/2` for part `(iii)` and then write `1 + 1 + 1 = 3/4`; `1 + 1 + 0 = 2/4`!
+    - For Q38 `(iii)` (`2 marks`, shadow of tower = `60 m` via sun ratio `20/12 = 5/3`): if the student only writes a crossed-out/scratched expression like `(100 / 1.67)` without computing `60 m`, award strictly **`0/2`** (leaving `(i) 1/1 + (ii) 1/1 + (iii) 0/2 = 2/4`).
 
 ## Audit History
 - **2026-12-13 (`Satakshi Jaitly` - Full Syllabus Test 3):**
@@ -53,3 +64,6 @@ This document is loaded automatically by `grade_paper.py` on every grading run s
 - **2026-12-13 (Batch 2 — 7 PDFs audit):**
   - Caught Q27 continuation cut-off on Radhika Page 11, Q30 nonsense proof (`AB=PQ given`), Rohit Q29 wrong formula (`77/720` scored `3/3` in Run 4), Akshit Q36 incomplete `(iii)` oscillation, and unnamed Page 1 on `student_scan_5.pdf`.
   - Fix applied: Auto-include next page (`p+1`) for last subjective question on page `p`, remove anchoring bias in tie-breaker prompt, increase `max_rounds` to 8 so all papers converge on 2 consecutive runs, and fall back to source PDF filename when student name is unwritten.
+- **2026-12-13 (Batch 2 cont. — Scans 9–14):**
+  - Caught Q34 `OR` option (`15-20..50-55` Mode & Mean) misgraded on `Shreyank Nagar`, Q26 invalid `"sum of two irrationals"` proof on `Atharv Raghav`, and Q38 subpart sum mismatch (`1 + 1 + 0 = 3/4` instead of `2/4` or `3/4` consistently) + cursive `Atharv` misread.
+  - Fix applied: Added Rules 10–12 (`Q26`, `Q34 OR`, `Q36–Q38` subpart sum & scratched work); all 14 sheets converged cleanly across 2 consecutive runs.
