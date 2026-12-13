@@ -34,6 +34,15 @@ This document is loaded automatically by `grade_paper.py` on every grading run s
    - Read exact formula requested: e.g. Q37(i) asks for **base area** of cube (`a² = 144 cm²`), NOT total surface area (`6a² = 864 cm²`) -> `0/1` for Q37(i).
    - For internal `OR` subparts (`(iii)` OR `(iv)`), if the student attempts both, award full marks for the better valid attempt.
    - If a later subpart `(ii)` depends directly on a wrong value from `(i)` (e.g., `1500 - 550 = 950` instead of `3750 - 550 = 3200`), verify strict CBSE marking (`0/1` when completely wrong arithmetic/formula carried from `(i)`).
+   - Never award marks for an incomplete case study subpart where the student only writes `a_n = 4n - 10`, lists `a1, a2, a3`, and stops without computing `S_16` (`0.5/2` max for partial setup, NEVER `2/2` or `4/4`).
+
+8. **Next-Page Unnumbered Continuations & Nonsense Proofs (e.g. Radhika Q27/Q30, Rohit Q29):**
+   - Students frequently finish a question on the top half of the next page without repeating the question number (e.g. Q27 roots on Page 10, sum/product verification on top of Page 11). Always inspect the continuation page when evaluating the last question of a page.
+   - For geometry/mensuration proofs (Q29, Q30), verify the actual equations written (e.g. do NOT award `3/3` if the student writes `AB = PQ given, ∠ABD = 90° By BPT` or uses `θ/360 * πr² = 77/720` for Q29). Score strictly for valid mathematical statements only (`0/3` to `1/3`).
+
+9. **Deterministic Partial-Credit Anchors for Failed Proofs / Trigonometry (prevents oscillation):**
+   - For Q28 (`Prove that (sin θ - cos θ + 1)/(sin θ + cos θ - 1) = 1/(sec θ - tan θ)`): if the student divides by `sin θ` instead of `cos θ` (getting `1 - cot θ + cosec θ`), gets stuck, and never proves RHS, award strictly **`0.5/3`** (for valid trig conversion attempt, no rubric milestones completed).
+   - For Q33 (5 marks height & distance): if the student draws a correct figure with `h = 3600√3` and angles `60°, 30°`, writes `tan 60° = √3, tan 30° = 1/√3`, but sets up wrong fractions (`√3/x = 3600√3/30` or `x = 1/120`), award strictly **`1/5`** (1 mark for diagram, 0 for broken ratios/calculations).
 
 ## Audit History
 - **2026-12-13 (`Satakshi Jaitly` - Full Syllabus Test 3):**
@@ -41,3 +50,6 @@ This document is loaded automatically by `grade_paper.py` on every grading run s
   - Run 2 (upright + focused batches): `64.5/80` — caught Q1–Q25, Q31, Q32, Q35, Q36, Q37; missed Q28 final-step reciprocal slip (`3/3` instead of `2–2.5/3`).
   - Run 3 (`observed_work` verification): `63.5/80` — caught Q35 cleanly (`3.5/5`), but indexer dropped Q14 on top-left of Page 24 (`0/1` instead of `1/1`) and still gave `3/3` on Q28.
   - Fix applied: Added dual-pass indexing + neighbor gap-check (prevents Q14 drop), explicit proof final-expression check (catches Q28), and automatic 2-consecutive-run consensus loop across every question.
+- **2026-12-13 (Batch 2 — 7 PDFs audit):**
+  - Caught Q27 continuation cut-off on Radhika Page 11, Q30 nonsense proof (`AB=PQ given`), Rohit Q29 wrong formula (`77/720` scored `3/3` in Run 4), Akshit Q36 incomplete `(iii)` oscillation, and unnamed Page 1 on `student_scan_5.pdf`.
+  - Fix applied: Auto-include next page (`p+1`) for last subjective question on page `p`, remove anchoring bias in tie-breaker prompt, increase `max_rounds` to 8 so all papers converge on 2 consecutive runs, and fall back to source PDF filename when student name is unwritten.

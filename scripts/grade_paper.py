@@ -63,13 +63,22 @@ def parse_json_safe(text):
     return None
 
 
-def call_gemini_vision(parts, max_attempts=7, temp=0.1):
-    """Call Gemini vision models with key rotation, short timeout, and model fallback."""
+def call_gemini_vision(parts, max_attempts=7, temp=0.1, fast_mode=False):
+    """Call Gemini vision models with fast key rotation, retry visibility, and model fallback."""
     last_err = None
-    for _ in range(max_attempts):
-        api_key = next_api_key()
-        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=25000))
-        for model_name in MODELS_PRIORITY:
+    timeout_ms = 25000 if fast_mode else 40000
+    http_opts = types.HttpOptions(
+        timeout=timeout_ms,
+        retry_options=types.HttpRetryOptions(attempts=1),
+    )
+    if fast_mode:
+        schedule = [("gemini-flash-lite-latest", 4), ("gemini-3.5-flash-lite", 3), ("gemini-3.1-flash-lite", 2)]
+    else:
+        schedule = [("gemini-3.5-flash-lite", 4), ("gemini-flash-lite-latest", 3), ("gemini-3.1-flash-lite", 3), ("gemini-3.8-flash", 2)]
+    for model_name, tries in schedule:
+        for attempt_idx in range(tries):
+            api_key = next_api_key()
+            client = genai.Client(api_key=api_key, http_options=http_opts)
             try:
                 resp = client.models.generate_content(
                     model=model_name,
@@ -80,9 +89,12 @@ def call_gemini_vision(parts, max_attempts=7, temp=0.1):
                 if parsed is not None:
                     return parsed
                 last_err = f"Invalid JSON from {model_name}: {(resp.text or '')[:150]}"
+                sys.stderr.write(f"   [retry] {last_err[:100]}\n")
             except Exception as e:
-                last_err = f"{model_name} (key ...{api_key[-4:]}): {e}"
-                time.sleep(0.5)
+                err_str = str(e)[:120]
+                last_err = f"{model_name} (key ...{api_key[-4:]}): {err_str}"
+                sys.stderr.write(f"   [retry] {last_err}\n")
+                time.sleep(3.0 if "429" in err_str else 0.5)
     raise RuntimeError(f"All Gemini attempts failed: {last_err}")
 
 
@@ -138,7 +150,7 @@ Check every single page carefully (ignore outer paper aspect ratio, look only at
 Return ONLY JSON:
 {{"rotations": {{{', '.join(f'"{n}": 270' for n in page_nums)}}}}}
 """
-        res = call_gemini_vision([make_image_part(grid_path), prompt])
+        res = call_gemini_vision([make_image_part(grid_path), prompt], fast_mode=True)
         return res.get("rotations", {})
 
     with ThreadPoolExecutor(max_workers=4) as ex:
@@ -218,7 +230,7 @@ Return ONLY JSON:
 }}
 """
         parts.append(prompt)
-        return s, call_gemini_vision(parts)
+        return s, call_gemini_vision(parts, fast_mode=True)
 
     student_name = "Student"
     phone_number = ""
@@ -248,18 +260,28 @@ Return ONLY JSON:
 
 
 def index_pages_and_metadata(upright_paths, valid_questions):
-    """Run two indexing passes and bridge numerical gaps so no top-corner/packed question is missed."""
-    with ThreadPoolExecutor(max_workers=2) as ex:
-        f1 = ex.submit(_run_index_pass, upright_paths, valid_questions)
-        f2 = ex.submit(_run_index_pass, upright_paths, valid_questions)
-        name1, phone1, map1 = f1.result()
-        name2, phone2, map2 = f2.result()
+    """Run two sequential indexing passes (4 workers each) and bridge numerical gaps."""
+    name1, phone1, map1 = _run_index_pass(upright_paths, valid_questions)
+    name2, phone2, map2 = _run_index_pass(upright_paths, valid_questions)
 
     student_name = name1 if len(name1) >= len(name2) and name1 != "Student" else name2
     phone_number = phone1 or phone2
 
     # Union of non-blank pages across both independent indexing passes
     q_to_pages = {q: sorted(map1[q] | map2[q]) for q in valid_questions}
+
+    # Continuation safety: for any subjective question (>=2 marks, i.e. q > 20) mapped to page p,
+    # include p+1 if p is the last page of that question and p+1 exists, so unnumbered top-of-next-page work is never missed.
+    num_pages = len(upright_paths)
+    for q in valid_questions:
+        try:
+            q_int = int(q)
+        except ValueError:
+            q_int = 0
+        if q_int > 20 and q_to_pages[q]:
+            last_p = q_to_pages[q][-1]
+            if last_p + 1 < num_pages and (last_p + 1) not in q_to_pages[q]:
+                q_to_pages[q].append(last_p + 1)
 
     # Gap-safety check: if any question is still unmapped, attach pages of immediate neighbors
     # so the grading vision pass verifies whether it sits packed on those pages (e.g., Q14 near Q13/Q16)
@@ -290,9 +312,8 @@ def grade_question_batch(batch_items, page_indices, upright_paths, guidelines_te
     if prior_disagreement:
         disagreement_note = f"""
 IMPORTANT RE-VERIFICATION NOTICE:
-Previous independent checks DISAGREED on one or more of these questions:
-{json.dumps(prior_disagreement, indent=2)}
-Inspect the handwritten pages line-by-line with extreme care to determine the true, indisputable score!
+Previous checks produced inconsistent scores on {list(prior_disagreement.keys())}.
+Do NOT compromise or average previous runs! Re-read EVERY handwritten line on the images from scratch, check whether any subpart is incomplete/wrong/nonsense, and grade strictly by the Official Marking Scheme!
 """
 
     prompt = f"""You are a strict, accurate CBSE Class 10 Mathematics examiner grading ONLY questions {q_ids}.
@@ -461,7 +482,7 @@ def grade_submission(pdf_path, key_path, out_dir, url_prefix):
     valid_questions = [str(item["question"]) for item in answer_key]
     key_by_q = {str(item["question"]): item for item in answer_key}
 
-    work_dir = os.path.join(out_dir, f"_work_{int(time.time())}")
+    work_dir = os.path.join(out_dir, f"_work_{int(time.time())}_{os.getpid()}")
     try:
         _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions, key_by_q, guidelines_text)
     finally:
@@ -512,7 +533,7 @@ def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions
         })
 
     # Check if 2 consecutive runs match on every single question; resolve any disagreements until 2 consecutive runs match
-    max_rounds = 4
+    max_rounds = 8
     round_num = 2
     converged = False
     while round_num <= max_rounds:
@@ -580,6 +601,9 @@ def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions
     possible_str = f"{int(possible_total)}" if possible_total.is_integer() else f"{possible_total}"
     total_score_str = f"{earned_str}/{possible_str}"
 
+    if student_name == "Student":
+        fallback = os.path.splitext(os.path.basename(pdf_path))[0]
+        student_name = f"Unknown ({fallback})"
     clean_name = re.sub(r"[^a-zA-Z0-9_\- ]", "", student_name).strip().replace(" ", "_") or "Student"
     result_sheets_dir = os.path.join(out_dir, "result_sheets")
     grades_dir = os.path.join(out_dir, "grades")
