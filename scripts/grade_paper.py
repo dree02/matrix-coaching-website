@@ -346,7 +346,9 @@ CALIBRATION GUIDELINES & PAST MISSES TO AVOID:
 STRICT GRADING RULES:
 1. Read the student's ACTUAL handwritten work and final answer/option on the attached pages carefully. Check BOTH left and right halves of crowded pages!
 2. If a question in {q_ids} is genuinely NOT solved on any of the attached pages (or only has a circled number with blank space), award "0/<total>" with Reason "Not attempted / left blank by student."
-   - STRICT QUESTION-TOPIC MATCH: NEVER grade a different question's solution (e.g., do NOT grade Q33's `3600*sqrt(3)` / `240 m/s` solution as Q35!). Every grade must strictly match the exact question problem in the Official Marking Scheme; if that problem's work is missing, award "0/<total>".
+   - STRICT QUESTION-TOPIC MATCH: NEVER grade a different question's solution (e.g., do NOT grade Q33's `3600*sqrt(3)` / `240 m/s` solution as Q35 OR Q38!). Every grade must strictly match the exact question problem in the Official Marking Scheme; if that problem's work is missing, award "0/<total>".
+   - SLASHED / CROSSED-OUT WORK: Lines/blocks crossed out with big slashes (e.g. Q36 `S(3000 - 450)` diagonal slash) are VOID (`0` marks).
+   - OR CHOICE CAP: Never add BOTH `(iii)` and `(iv)` together! Only credit max `2` marks total for `(iii)` OR `(iv)` (e.g. `(i) 1 + (ii) 1 + (iii/iv) 2 = 4`, NEVER `1 + 2 + 2 = 5/4`).
 3. For 1-mark MCQs / Assertion-Reason:
    - Award "1/1" ONLY if the student wrote/selected the exact right option or exact right final answer.
    - If the student selected the wrong option or got the wrong value, award "0/1" and state what option/value the student wrote vs expected.
