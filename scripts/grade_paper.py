@@ -36,19 +36,19 @@ def init_key_cycle():
     return len(keys)
 
 
-def next_api_key():
+def next_api_key(model_name=""):
     now = time.time()
     with _key_lock:
         for _ in range(max(1, len(_all_keys))):
             k = next(_key_cycle)
-            if _key_cooldown.get(k, 0) <= now:
+            if _key_cooldown.get((model_name, k), 0) <= now and _key_cooldown.get(k, 0) <= now:
                 return k
         return next(_key_cycle)
 
 
-def mark_key_cooldown(api_key, seconds=65.0):
+def mark_key_cooldown(model_name, api_key, seconds=180.0):
     with _key_lock:
-        _key_cooldown[api_key] = time.time() + seconds
+        _key_cooldown[(model_name, api_key)] = time.time() + seconds
 
 
 def load_guidelines():
@@ -85,12 +85,12 @@ def call_gemini_vision(parts, max_attempts=7, temp=0.1, fast_mode=False):
         retry_options=types.HttpRetryOptions(attempts=1),
     )
     if fast_mode:
-        schedule = [("gemini-flash-lite-latest", 6), ("gemini-3.5-flash-lite", 5), ("gemini-3.1-flash-lite", 3)]
+        schedule = [("gemini-3.1-flash-lite", 7), ("gemini-3.1-flash-lite-preview", 7), ("gemini-3-flash-preview", 5), ("gemini-flash-lite-latest", 3)]
     else:
-        schedule = [("gemini-3.5-flash-lite", 7), ("gemini-3.1-flash-lite", 5), ("gemini-flash-lite-latest", 4), ("gemini-3.8-flash", 2)]
+        schedule = [("gemini-3-flash-preview", 6), ("gemini-3.1-flash-lite", 7), ("gemini-3.1-flash-lite-preview", 5), ("gemini-3.5-flash-lite", 3)]
     for model_name, tries in schedule:
         for attempt_idx in range(tries):
-            api_key = next_api_key()
+            api_key = next_api_key(model_name)
             client = genai.Client(api_key=api_key, http_options=http_opts)
             try:
                 resp = client.models.generate_content(
@@ -108,8 +108,8 @@ def call_gemini_vision(parts, max_attempts=7, temp=0.1, fast_mode=False):
                 last_err = f"{model_name} (key ...{api_key[-4:]}): {err_str}"
                 sys.stderr.write(f"   [retry] {last_err}\n")
                 if "429" in err_str:
-                    mark_key_cooldown(api_key, 120.0)
-                    time.sleep(0.5)
+                    mark_key_cooldown(model_name, api_key, 300.0)
+                    time.sleep(0.3)
                 else:
                     time.sleep(0.5)
     raise RuntimeError(f"All Gemini attempts failed: {last_err}")
