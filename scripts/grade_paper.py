@@ -85,9 +85,9 @@ def call_gemini_vision(parts, max_attempts=7, temp=0.1, fast_mode=False):
         retry_options=types.HttpRetryOptions(attempts=1),
     )
     if fast_mode:
-        schedule = [("gemini-3.1-flash-lite", 7), ("gemini-3.1-flash-lite-preview", 7), ("gemini-3-flash-preview", 5), ("gemini-flash-lite-latest", 3)]
+        schedule = [("gemini-3.1-flash-lite", 7), ("gemini-3.1-flash-lite-preview", 7), ("gemini-flash-lite-latest", 2), ("gemini-3.5-flash-lite", 2)]
     else:
-        schedule = [("gemini-3-flash-preview", 6), ("gemini-3.1-flash-lite", 7), ("gemini-3.1-flash-lite-preview", 5), ("gemini-3.5-flash-lite", 3)]
+        schedule = [("gemini-3.1-flash-lite", 7), ("gemini-3.1-flash-lite-preview", 7), ("gemini-3-flash-preview", 3), ("gemini-3.5-flash-lite", 2)]
     for model_name, tries in schedule:
         for attempt_idx in range(tries):
             api_key = next_api_key(model_name)
@@ -301,7 +301,7 @@ def index_pages_and_metadata(upright_paths, valid_questions):
                 q_to_pages[q].append(last_p + 1)
 
     # Gap-safety check: if any question is still unmapped, attach pages of immediate neighbors
-    # so the grading vision pass verifies whether it sits packed on those pages (e.g., Q14 near Q13/Q16)
+    # (and trailing pages for late Section E questions) so the grading pass never misses tail pages.
     unmapped_qs = [q for q in valid_questions if not q_to_pages[q]]
     neighbor_checked = set()
     for idx, q in enumerate(valid_questions):
@@ -311,6 +311,12 @@ def index_pages_and_metadata(upright_paths, valid_questions):
                 ni = idx + offset
                 if 0 <= ni < len(valid_questions):
                     candidate_pages.update(q_to_pages[valid_questions[ni]])
+            try:
+                q_num_i = int(q)
+            except ValueError:
+                q_num_i = 0
+            if q_num_i >= 35 and num_pages >= 2:
+                candidate_pages.update([num_pages - 2, num_pages - 1])
             if candidate_pages:
                 q_to_pages[q] = sorted(candidate_pages)
                 neighbor_checked.add(q)
@@ -433,6 +439,7 @@ def normalize_score(score_str, total_m):
         try:
             e_val = float(str(score_str).split("/")[0].strip())
             e_val = min(max(0.0, e_val), float(total_m))
+            e_val = round(e_val * 2.0) / 2.0
             e_str = f"{int(e_val)}" if e_val.is_integer() else f"{e_val:.1f}".rstrip("0").rstrip(".")
             t_int = int(total_m) if float(total_m).is_integer() else total_m
             return f"{e_str}/{t_int}", e_val
@@ -561,14 +568,32 @@ def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions
         disagreed_qs = []
         disagreement_details = {}
         for q in valid_questions:
-            s_prev = normalize_score(run_prev.get(q, {}).get("Score", "0"), key_by_q[q]["total_marks"])[0]
-            s_curr = normalize_score(run_curr.get(q, {}).get("Score", "0"), key_by_q[q]["total_marks"])[0]
-            if s_prev != s_curr:
+            s_prev, v_prev = normalize_score(run_prev.get(q, {}).get("Score", "0"), key_by_q[q]["total_marks"])
+            s_curr, v_curr = normalize_score(run_curr.get(q, {}).get("Score", "0"), key_by_q[q]["total_marks"])
+            curr_reason = run_curr.get(q, {}).get("Reason", "")
+            curr_obs = run_curr.get(q, {}).get("observed_work", "")
+            rl = curr_reason.lower()
+            tl = rl + " " + curr_obs.lower()
+            extra_flag = None
+            if int(q) <= 20 and v_curr == 1.0 and any(w in rl for w in ["incorrect option", "incorrect answer", "wrong option", "not attempted", "left blank"]):
+                extra_flag = "MCQ Score=1 contradicts Reason saying incorrect/blank."
+            elif q in ("36", "37", "38"):
+                pts = re.findall(r"\b([012](?:\.5)?)/([12])\b", curr_reason)
+                if len(pts) == 3:
+                    sp = sum(float(a) for a, _ in pts)
+                    if sp <= 4.0 and abs(sp - v_curr) > 1e-6:
+                        extra_flag = f"Subpart scores {pts} sum to {sp}, NOT {v_curr}."
+            if not extra_flag and int(q) > 20 and v_curr >= float(key_by_q[q]["total_marks"]) - 1e-6:
+                if any(w in tl for w in ["incorrect formula", "incorrect subtraction", "median formula", "swapped", "incomplete", "864 - 27.72", "3pi*r^2 - pi"]):
+                    extra_flag = "Full marks contradicts flaw described in Reason/observed_work."
+            if s_prev != s_curr or extra_flag:
                 disagreed_qs.append(q)
                 disagreement_details[q] = {
                     "previous_run": {"Score": s_prev, "Reason": run_prev.get(q, {}).get("Reason", "")},
-                    "latest_run": {"Score": s_curr, "Reason": run_curr.get(q, {}).get("Reason", "")},
+                    "latest_run": {"Score": s_curr, "Reason": curr_reason},
                 }
+                if extra_flag:
+                    disagreement_details[q]["audit_flag"] = extra_flag
 
         if not disagreed_qs:
             converged = True

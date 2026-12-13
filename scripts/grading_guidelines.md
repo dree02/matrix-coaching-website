@@ -87,4 +87,11 @@ This document is loaded automatically by `grade_paper.py` on every grading run s
     - In `Q32`: if student writes `x + y = 66` (instead of `11(x+y)=66 -> x+y=6`) and gets `x = 32, y = 34, Number = 354/372`, award strictly **`1.5/5`** (setup + `x-y=2` only).
     - In `Q31`: if student writes `x = 8y` instead of `y^2 = 8x` and gets `7y^2 = 180` / `y^2 = 180/7`, award strictly **`0/3`**, NEVER `3/3`. If student defines `n, y` (`n^2 - y^2 = 180` and `n^2 = 8y`), writes `y^2 - 8y + 180 = 0` (`+180` sign slip) while factoring `(y-18)(y+10)=0`, and concludes `1st no is 12 & 2nd is 18` (omitting `-12`), award strictly **`2/3`**!
     - In `Q23`: literally verify final boxed values (`x = 7, y = 2` is WRONG for both coordinates -> max **`1/2`** for midpoint setup, NEVER `2/2`).
-    - In `Q36`: if all subparts (`5(3000 - 450)`) are slashed/crossed out and `36. (i)` below is blank, award strictly **`0/4`**.
+    - In `Q36`: if all subparts (`5(3000 - 450)`) are slashed/crossed out and `36. (i)` below is blank, award strictly **`0/4`**. Do NOT double-count BOTH `(iii)` and `(iv)` (`S_16=384` + `a_13=-26`) to turn `0 + 0 + 2` into `4/4` — `Q36` = `(i) + (ii) + max((iii), (iv))` = **`2/4`** max when `(i)` & `(ii)` got `0`!
+
+14. **Full-Batch Calibration Rules (Post-Audit 1–37):**
+    - Use ONLY `0.5`-step scores (NEVER `4.2/5`!). For Q32 missing one case, award strictly **`3.5/5`**.
+    - In `Q34` (missing frequencies `f1, f2` with **Mean = 50**): NEVER give `5/5` if student wrongly applies the **Median** formula (`cf = 17+f1`, `f1+f2=42`, `f1 = 7 + 21 = 28` fudge -> award strictly **`1/5`** for class/table setup only!). In `Q34 OR` (Modes & Mean `29.2`): if student computes Mode `30.625` right (`2.5M`) but gets completely wrong Mean `11.031` instead of `29.2`, award strictly **`3/5`** (`2.5 + 0.5`), NEVER `5/5`!
+    - In `Q31`: NEVER count Q32's digit problem (`42 and 24`) as Q31! Check if student solved `Q31 OR` (two taps `1/x + 1/(x-10) = 8/75` -> `25 hrs, 15 hrs`) even if mislabelled `Q30 (or)`.
+    - In `Q36`: if subpart `(i)` solves `n=11` (`0/1`), `(ii)` writes `550-10=540` (`0/1`), and `(iii)/(iv)` stops at `n=25` without computing `a13=-26`, award strictly **`1/4`**, NEVER `4/4`.
+    - In `Q37 (iii/iv)`: if `(i)` base area `a^2 = 144` is missing/blank and `(iii/iv)` stops unfinished with wrong `3πr^2` (`864 - 13.86 + 41.58 = 864 - 27.72`), `(iii/iv)` MUST get `0/2` (total **`1/4`** for `(ii) 2.1` only!).
