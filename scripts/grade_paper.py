@@ -19,6 +19,21 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
 
 MODELS_PRIORITY = ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.8-flash"]
+BLACKLISTED_PHONES = {"9212355118", "9212355119"}
+
+
+def normalize_indian_phone(raw):
+    """Normalize a handwritten mobile number to '+91 XXXXXXXXXX' or '' if invalid/blacklisted."""
+    digits = re.sub(r"\D", "", str(raw or ""))
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if not re.fullmatch(r"[6-9]\d{9}", digits):
+        return ""
+    if digits in BLACKLISTED_PHONES:
+        return ""
+    return f"+91 {digits}"
 
 _key_lock = threading.Lock()
 _key_cycle = None
@@ -213,7 +228,9 @@ def _run_index_pass(upright_paths, valid_questions):
         page_labels = [idx + 1 for idx in range(s, e)]
         is_first = s == 0
         meta_instr = (
-            'Also read Page 1 header carefully for "student_name" (include surname if written, e.g. "Satakshi Jaitly") and "phone_number" (10 digits formatted as "+91 XXXXXXXXXX", or "" if not written).'
+            'Also read Page 1 header carefully for "student_name" (include surname if written, e.g. "Satakshi Jaitly") '
+            'and "phone_number" (10-digit handwritten student/parent WhatsApp mobile formatted as "+91 XXXXXXXXXX", or "" if not handwritten). '
+            'NEVER copy Matrix Academy printed letterhead numbers (9212355118, 9212355119).'
             if is_first
             else 'Leave "student_name" and "phone_number" empty.'
         )
@@ -276,13 +293,46 @@ Return ONLY JSON:
     return student_name, phone_number, q_to_pages
 
 
+def _resolve_phone_consensus(phone1, phone2, first_page_path):
+    """Validate 10-digit Indian mobile and enforce dual-pass consensus (with Page-1 tie-break on mismatch)."""
+    p1 = normalize_indian_phone(phone1)
+    p2 = normalize_indian_phone(phone2)
+    if p1 and p2:
+        if p1 == p2:
+            return p1, "verified"
+    elif not p1 and not p2:
+        return "", "missing"
+
+    # Run a dedicated Page-1 phone tie-breaker if passes disagreed or only one pass captured digits
+    tie_prompt = (
+        "Look ONLY at the handwritten student/parent phone/WhatsApp number on this Page 1 sheet. "
+        "NEVER return Matrix Academy printed letterhead numbers (9212355118 or 9212355119). "
+        'Return ONLY JSON: {"phone_number": "10 digits or empty string if none handwritten"}'
+    )
+    p3 = ""
+    try:
+        res3 = call_gemini_vision([make_image_part(first_page_path), tie_prompt], fast_mode=True)
+        p3 = normalize_indian_phone(res3.get("phone_number", ""))
+    except Exception:
+        pass
+
+    votes = [p for p in (p1, p2, p3) if p]
+    if not votes:
+        return "", "missing"
+    counts = {p: votes.count(p) for p in set(votes)}
+    best_phone, best_count = max(counts.items(), key=lambda x: x[1])
+    if best_count >= 2:
+        return best_phone, "verified"
+    return best_phone, "mismatch"
+
+
 def index_pages_and_metadata(upright_paths, valid_questions):
     """Run two sequential indexing passes (4 workers each) and bridge numerical gaps."""
     name1, phone1, map1 = _run_index_pass(upright_paths, valid_questions)
     name2, phone2, map2 = _run_index_pass(upright_paths, valid_questions)
 
     student_name = name1 if len(name1) >= len(name2) and name1 != "Student" else name2
-    phone_number = phone1 or phone2
+    phone_number, phone_status = _resolve_phone_consensus(phone1, phone2, upright_paths[0])
 
     # Union of non-blank pages across both independent indexing passes
     q_to_pages = {q: sorted(map1[q] | map2[q]) for q in valid_questions}
@@ -321,7 +371,7 @@ def index_pages_and_metadata(upright_paths, valid_questions):
                 q_to_pages[q] = sorted(candidate_pages)
                 neighbor_checked.add(q)
 
-    return student_name, phone_number, q_to_pages, neighbor_checked
+    return student_name, phone_number, phone_status, q_to_pages, neighbor_checked
 
 
 def grade_question_batch(batch_items, page_indices, upright_paths, guidelines_text, prior_disagreement=None):
@@ -525,8 +575,8 @@ def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions
     upright_paths = detect_and_fix_orientation(raw_paths, work_dir)
 
     sys.stderr.write("3. Dual-pass indexing questions & checking neighbor gaps...\n")
-    student_name, phone, q_to_pages, neighbor_checked = index_pages_and_metadata(upright_paths, valid_questions)
-    sys.stderr.write(f"   Student: {student_name}, mapped {len(valid_questions) - len(neighbor_checked)} direct + {len(neighbor_checked)} neighbor-verified\n")
+    student_name, phone, phone_status, q_to_pages, neighbor_checked = index_pages_and_metadata(upright_paths, valid_questions)
+    sys.stderr.write(f"   Student: {student_name}, phone: {phone or 'none'} ({phone_status}), mapped {len(valid_questions) - len(neighbor_checked)} direct + {len(neighbor_checked)} neighbor-verified\n")
 
     # Questions with mapped pages (direct or neighbor-verified)
     base_grades = {}
@@ -666,6 +716,7 @@ def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions
             {
                 "student_name": student_name,
                 "phone": phone,
+                "phone_status": phone_status,
                 "total_score": total_score_str,
                 "converged_two_consecutive_runs": converged,
                 "total_runs": round_num,
@@ -681,13 +732,14 @@ def _grade_with_workdir(pdf_path, work_dir, out_dir, url_prefix, valid_questions
     output_payload = {
         "success": True,
         "name": student_name,
-        "phone": phone or "+91 9811000000",
+        "phone": phone,
+        "phoneStatus": phone_status,
         "score": total_score_str,
         "totalMarks": possible_total,
         "pdfUrl": pdf_url,
         "converged": converged,
         "runs": round_num,
-        "whatsappStatus": "ready",
+        "whatsappStatus": "ready" if phone else "missing_phone",
     }
     print(json.dumps(output_payload))
 

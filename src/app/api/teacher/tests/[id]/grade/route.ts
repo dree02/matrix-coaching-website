@@ -66,11 +66,12 @@ export async function POST(req: Request, { params }: { params: { id: string } })
           const studentRecord = {
             id: `student-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
             name: resData.name,
-            phone: resData.phone,
+            phone: resData.phone || '',
+            phoneStatus: resData.phoneStatus || (resData.phone ? 'verified' : 'missing'),
             score: resData.score,
             totalMarks: resData.totalMarks,
             pdfUrl: resData.pdfUrl,
-            whatsappStatus: 'ready',
+            whatsappStatus: resData.whatsappStatus || (resData.phone ? 'ready' : 'missing_phone'),
             gradedAt: new Date().toISOString()
           }
 

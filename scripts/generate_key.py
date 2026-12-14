@@ -77,7 +77,7 @@ Return ONLY a JSON array with this exact structure:
 ]
 No other text. Just the JSON array.
 """
-            for model_name in ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.8-flash']:
+            for model_name in ['gemini-3.1-flash-lite', 'gemini-3.1-flash-lite-preview', 'gemini-3-flash-preview', 'gemini-flash-lite-latest']:
                 try:
                     response = client.models.generate_content(
                         model=model_name,

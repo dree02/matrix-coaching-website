@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import fs from 'fs'
 import path from 'path'
+import { formatDisplayPhone, normalizeWhatsAppDigits } from '@/lib/whatsapp'
 
 const dataDir = path.join(process.cwd(), 'data', 'tests')
 
@@ -51,11 +52,26 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     }
     if (body.studentUpdate) {
       const { studentId, phone, name } = body.studentUpdate
+      if (phone !== undefined && phone !== '' && !normalizeWhatsAppDigits(phone)) {
+        return NextResponse.json(
+          { error: 'Please enter a valid 10-digit Indian mobile number (center numbers are blocked).' },
+          { status: 400 }
+        )
+      }
       meta.students = meta.students.map((s: any) => {
         if (s.id === studentId) {
+          const formattedPhone = phone !== undefined ? formatDisplayPhone(phone) : s.phone
+          const hasValidPhone = Boolean(formattedPhone)
           return {
             ...s,
-            phone: phone !== undefined ? phone : s.phone,
+            phone: formattedPhone,
+            phoneStatus: hasValidPhone ? 'verified' : 'missing',
+            whatsappStatus:
+              s.whatsappStatus === 'sent'
+                ? 'sent'
+                : hasValidPhone
+                  ? 'ready'
+                  : 'missing_phone',
             name: name !== undefined ? name : s.name
           }
         }

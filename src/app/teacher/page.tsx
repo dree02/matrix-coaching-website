@@ -50,9 +50,16 @@ export default function TeacherPortal() {
     totalMarks: 30
   })
   const [creating, setCreating] = useState(false)
+  const [waBotConnected, setWaBotConnected] = useState(false)
 
   useEffect(() => {
     fetchTests()
+    fetch('/api/whatsapp', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.status === 'connected') setWaBotConnected(true)
+      })
+      .catch(() => {})
   }, [])
 
   const fetchTests = async () => {
@@ -123,8 +130,8 @@ export default function TeacherPortal() {
               <span className="bg-primary-100 text-primary-800 text-xs px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider flex items-center gap-1">
                 <Sparkles size={12} /> Matrix AI Grader Portal
               </span>
-              <span className="bg-emerald-100 text-emerald-800 text-xs px-2.5 py-0.5 rounded-full font-medium">
-                Free WhatsApp Bot Active
+              <span className={`text-xs px-2.5 py-0.5 rounded-full font-medium ${waBotConnected ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                {waBotConnected ? 'WhatsApp Bot Connected' : 'WhatsApp Bot: Scan QR in Test Room'}
               </span>
             </div>
             <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
@@ -243,7 +250,7 @@ export default function TeacherPortal() {
             <FileText size={48} className="mx-auto text-slate-300 mb-3" />
             <h3 className="text-lg font-bold text-slate-700">No Assessments Found</h3>
             <p className="text-slate-500 text-sm max-w-md mx-auto mt-1 mb-5">
-              No tests match your filter criteria or you haven't created one yet.
+              No tests match your filter criteria or you haven&apos;t created one yet.
             </p>
             <button
               onClick={() => setIsModalOpen(true)}

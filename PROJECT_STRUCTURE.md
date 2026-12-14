@@ -106,3 +106,6 @@ export async function getSchedules() {
 ```
 
 All components remain unchanged! 🎯
+
+## Future Teacher Portal TODOs
+- [ ] Optional Name-to-Phone backup roster (`data/students.json` / CSV import) so missing handwritten WhatsApp numbers auto-fill from enrolled student directory.

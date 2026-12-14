@@ -27,11 +27,30 @@ interface Student {
   id: string
   name: string
   phone: string
+  phoneStatus?: 'verified' | 'mismatch' | 'missing'
   score: string
   totalMarks: number
   pdfUrl: string
-  whatsappStatus: 'sent' | 'ready' | 'failed'
+  whatsappStatus: 'sent' | 'ready' | 'failed' | 'sending' | 'missing_phone'
+  whatsappError?: string
   gradedAt?: string
+}
+
+interface WaBotStatus {
+  status: 'disconnected' | 'connecting' | 'qr' | 'connected'
+  qrDataUrl: string | null
+  connectedPhone: string | null
+  connectedName: string | null
+  lastError: string | null
+  batch: {
+    testId: string
+    running: boolean
+    total: number
+    completed: number
+    sent: number
+    failed: number
+    currentStudent: string
+  } | null
 }
 
 interface AnswerKeyItem {
@@ -75,12 +94,21 @@ export default function TestAssessmentRoom() {
   const [editingStudentId, setEditingStudentId] = useState<string | null>(null)
   const [editPhoneValue, setEditPhoneValue] = useState('')
 
-  // Upload state
+  // Upload & WhatsApp Bot states
   const [uploadMode, setUploadMode] = useState<'pdf' | 'camera'>('pdf')
   const [uploadFiles, setUploadFiles] = useState<File[]>([])
   const [gradingInProgress, setGradingInProgress] = useState(false)
-  const [whatsappSending, setWhatsappSending] = useState(false)
   const [generatingKey, setGeneratingKey] = useState(false)
+  const [sendingStudentId, setSendingStudentId] = useState<string | null>(null)
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false)
+  const [waStatus, setWaStatus] = useState<WaBotStatus>({
+    status: 'disconnected',
+    qrDataUrl: null,
+    connectedPhone: null,
+    connectedName: null,
+    lastError: null,
+    batch: null
+  })
 
   // Real upload question paper & generate key
   const handleUploadQuestionPaper = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -157,11 +185,46 @@ export default function TestAssessmentRoom() {
     }
   }
 
+  const fetchWaStatus = async () => {
+    try {
+      const res = await fetch('/api/whatsapp', { cache: 'no-store' })
+      if (res.ok) {
+        const data = await res.json()
+        setWaStatus(data)
+      }
+    } catch (e) {
+      console.error('Failed loading WhatsApp status:', e)
+    }
+  }
+
   useEffect(() => {
     if (testId) {
       loadTest()
+      fetchWaStatus()
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [testId])
+
+  useEffect(() => {
+    const shouldPoll =
+      waStatus.status === 'qr' ||
+      waStatus.status === 'connecting' ||
+      Boolean(waStatus.batch?.running && waStatus.batch?.testId === testId)
+    if (!shouldPoll) return
+
+    const timer = setInterval(async () => {
+      await fetchWaStatus()
+      if (waStatus.batch?.testId === testId) {
+        const res = await fetch(`/api/teacher/tests/${testId}`, { cache: 'no-store' })
+        if (res.ok) {
+          const data = await res.json()
+          if (data.test) setTest(data.test)
+        }
+      }
+    }, 2000)
+
+    return () => clearInterval(timer)
+  }, [waStatus.status, waStatus.batch?.running, waStatus.batch?.testId, testId])
 
   const loadTest = async () => {
     try {
@@ -189,22 +252,21 @@ export default function TestAssessmentRoom() {
 
   // Handle phone update for student
   const handleSavePhone = async (studentId: string) => {
-    if (!editPhoneValue) return
     try {
-      await fetch(`/api/teacher/tests/${testId}`, {
+      const res = await fetch(`/api/teacher/tests/${testId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          studentUpdate: { studentId, phone: editPhoneValue }
+          studentUpdate: { studentId, phone: editPhoneValue.trim() }
         })
       })
-      if (test) {
-        setTest({
-          ...test,
-          students: test.students.map((s) =>
-            s.id === studentId ? { ...s, phone: editPhoneValue } : s
-          )
-        })
+      const data = await res.json()
+      if (!res.ok) {
+        alert(data.error || 'Invalid mobile number')
+        return
+      }
+      if (data.test) {
+        setTest(data.test)
       }
       setEditingStudentId(null)
     } catch (e) {
@@ -212,49 +274,106 @@ export default function TestAssessmentRoom() {
     }
   }
 
-  // Send WhatsApp (1-click free direct link)
-  const openWhatsAppDirect = (student: Student) => {
-    const cleanPhone = student.phone.replace(/[^0-9]/g, '')
-    const fullUrl = typeof window !== 'undefined' ? `${window.location.origin}${student.pdfUrl}` : student.pdfUrl
-    const message = encodeURIComponent(
-      `Hello ${student.name}! 🌟\n\nYour Matrix Academy test results for *${test?.title}* are ready!\n\n` +
-      `📊 *Your Score:* ${student.score}\n` +
-      `📄 *Download Detailed Result Sheet:* ${fullUrl}\n\n` +
-      `Keep up the great work! — Matrix Academy, ${test?.branch}`
-    )
-    window.open(`https://wa.me/${cleanPhone}?text=${message}`, '_blank')
-
-    // Mark as sent
-    fetch(`/api/teacher/tests/${testId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        whatsappStatusUpdate: { studentId: student.id, status: 'sent' }
+  const handleConnectWhatsApp = async () => {
+    setIsQrModalOpen(true)
+    try {
+      const res = await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'connect' })
       })
-    })
-
-    if (test) {
-      setTest({
-        ...test,
-        students: test.students.map((s) =>
-          s.id === student.id ? { ...s, whatsappStatus: 'sent' } : s
-        )
-      })
+      if (res.ok) {
+        const data = await res.json()
+        setWaStatus(data)
+      }
+    } catch (e) {
+      console.error('Failed connecting WhatsApp:', e)
     }
   }
 
-  // Send WhatsApp to ALL students (Batch Free Dispatch)
-  const handleSendAllWhatsApp = () => {
-    if (!test || !test.students) return
-    setWhatsappSending(true)
-    setTimeout(() => {
-      setTest({
-        ...test,
-        students: test.students.map((s) => ({ ...s, whatsappStatus: 'sent' }))
+  const handleLogoutWhatsApp = async () => {
+    try {
+      const res = await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'logout' })
       })
-      setWhatsappSending(false)
-      alert('All WhatsApp result sheets dispatched successfully via WhatsApp Web!')
-    }, 1500)
+      if (res.ok) {
+        setWaStatus(await res.json())
+      }
+    } catch (e) {
+      console.error('Failed logging out WhatsApp:', e)
+    }
+  }
+
+  // Send single student PDF directly via connected Baileys WhatsApp bot
+  const handleSendPdfViaBot = async (student: Student) => {
+    if (waStatus.status !== 'connected') {
+      await handleConnectWhatsApp()
+      return
+    }
+    setSendingStudentId(student.id)
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/whatsapp/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ studentId: student.id })
+      })
+      const data = await res.json()
+      if (data.students && test) {
+        setTest({ ...test, students: data.students })
+      }
+      if (!res.ok) {
+        alert(data.error || 'Failed to send PDF via WhatsApp')
+      }
+    } catch (e: any) {
+      alert(e.message || 'Error sending WhatsApp PDF')
+    } finally {
+      setSendingStudentId(null)
+    }
+  }
+
+  // Manual wa.me fallback link (normalized to 91XXXXXXXXXX)
+  const openWhatsAppManualFallback = (student: Student) => {
+    let digits = (student.phone || '').replace(/\D/g, '')
+    if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1)
+    if (digits.length === 10) digits = `91${digits}`
+    if (!/^91[6-9]\d{9}$/.test(digits)) {
+      alert('Please enter a valid 10-digit Indian mobile number first.')
+      return
+    }
+    const fullUrl = typeof window !== 'undefined' ? `${window.location.origin}${student.pdfUrl}` : student.pdfUrl
+    const message = encodeURIComponent(
+      `Hello ${student.name}!\n\nYour Matrix Academy test results for *${test?.title}* are ready!\n\n` +
+      `Score: *${student.score}*\n` +
+      `Download Result Sheet: ${fullUrl}\n\n` +
+      `— Matrix Academy, ${test?.branch}`
+    )
+    window.open(`https://wa.me/${digits}?text=${message}`, '_blank')
+  }
+
+  // Send WhatsApp PDFs to ALL eligible verified students automatically
+  const handleSendAllWhatsApp = async () => {
+    if (!test || !test.students) return
+    if (waStatus.status !== 'connected') {
+      await handleConnectWhatsApp()
+      return
+    }
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/whatsapp/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sendAll: true })
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        alert(data.error || 'Failed to start batch WhatsApp dispatch')
+        return
+      }
+      await fetchWaStatus()
+    } catch (err: any) {
+      alert(err.message || 'Error starting WhatsApp batch dispatch')
+    }
   }
 
   // Save approved answer key
@@ -362,12 +481,27 @@ export default function TestAssessmentRoom() {
                 </a>
               )}
               <button
+                onClick={handleConnectWhatsApp}
+                className={`inline-flex items-center gap-1.5 font-bold px-3.5 py-2 rounded-xl text-xs border transition-all ${
+                  waStatus.status === 'connected'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                <Phone size={13} />
+                {waStatus.status === 'connected'
+                  ? `Bot Connected (${waStatus.connectedPhone || 'Online'})`
+                  : 'Connect WhatsApp Bot'}
+              </button>
+              <button
                 onClick={handleSendAllWhatsApp}
-                disabled={whatsappSending}
+                disabled={Boolean(waStatus.batch?.running)}
                 className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-sm transition-all disabled:opacity-50"
               >
                 <MessageSquare size={14} />
-                {whatsappSending ? 'Sending to All...' : 'Dispatch All to WhatsApp (₹0)'}
+                {waStatus.batch?.running && waStatus.batch?.testId === testId
+                  ? `Sending PDFs (${waStatus.batch.completed}/${waStatus.batch.total})...`
+                  : 'Auto-Send All PDFs (₹0)'}
               </button>
             </div>
           </div>
@@ -464,7 +598,7 @@ export default function TestAssessmentRoom() {
                 </h3>
               </div>
               <p className="text-xs text-slate-600 mb-3">
-                Teacher decides the exact answers. Type any adjustments (e.g. <i>"Give 1 mark for alternate method in Q11"</i> or <i>"Deduct 0.5 if unit is missing in Q1"</i>) and AI will adapt the grading rules.
+                Teacher decides the exact answers. Type any adjustments (e.g. <i>&quot;Give 1 mark for alternate method in Q11&quot;</i> or <i>&quot;Deduct 0.5 if unit is missing in Q1&quot;</i>) and AI will adapt the grading rules.
               </p>
 
               <div className="flex gap-2">
@@ -679,7 +813,7 @@ export default function TestAssessmentRoom() {
         {activeTab === 'results' && (
           <div className="space-y-6">
             
-            {/* Free WhatsApp Alert Banner */}
+            {/* Free WhatsApp Bot Banner */}
             <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-emerald-600 text-white rounded-xl">
@@ -687,17 +821,22 @@ export default function TestAssessmentRoom() {
                 </div>
                 <div>
                   <h4 className="font-bold text-emerald-950 text-sm">
-                    Free WhatsApp Delivery Active (₹0 Cost)
+                    Auto PDF WhatsApp Bot ({waStatus.status === 'connected' ? `Connected: ${waStatus.connectedPhone || 'Office'}` : 'QR Scan Required Once'})
                   </h4>
                   <p className="text-xs text-emerald-800">
-                    AI extracted each student's phone number from Page 1. Click <b>"Send WhatsApp"</b> to open a pre-filled message, or click <b>"Dispatch All"</b> to send via connected WhatsApp Web!
+                    {waStatus.batch?.running && waStatus.batch?.testId === testId
+                      ? `Dispatching PDFs sequentially with anti-ban delay: ${waStatus.batch.completed}/${waStatus.batch.total} done (Sent: ${waStatus.batch.sent}, Failed: ${waStatus.batch.failed}) — Current: ${waStatus.batch.currentStudent}`
+                      : 'Sends the actual Result Sheet PDF file directly to each verified 10-digit student WhatsApp number with 5–8s delay.'}
                   </p>
                 </div>
               </div>
 
-              <span className="text-xs font-bold bg-white text-emerald-800 border border-emerald-300 px-3 py-1.5 rounded-lg whitespace-nowrap shadow-2xs">
-                Zero Meta Fees
-              </span>
+              <button
+                onClick={handleConnectWhatsApp}
+                className="text-xs font-bold bg-white text-emerald-800 border border-emerald-300 hover:bg-emerald-100 px-3 py-1.5 rounded-lg whitespace-nowrap shadow-2xs transition-colors"
+              >
+                {waStatus.status === 'connected' ? 'Bot Status' : 'Scan QR to Connect'}
+              </button>
             </div>
 
             {/* Students Table */}
@@ -757,12 +896,24 @@ export default function TestAssessmentRoom() {
                                 </button>
                               </div>
                             ) : (
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-slate-700">{student.phone}</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className={`font-mono ${student.phone ? 'text-slate-700' : 'text-slate-400 italic'}`}>
+                                  {student.phone || 'Not on sheet'}
+                                </span>
+                                {student.phoneStatus === 'mismatch' && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                    Check!
+                                  </span>
+                                )}
+                                {(!student.phone || student.phoneStatus === 'missing') && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">
+                                    Missing
+                                  </span>
+                                )}
                                 <button
                                   onClick={() => {
                                     setEditingStudentId(student.id)
-                                    setEditPhoneValue(student.phone)
+                                    setEditPhoneValue(student.phone || '')
                                   }}
                                   className="text-slate-400 hover:text-slate-700 p-0.5"
                                   title="Edit phone number"
@@ -793,6 +944,21 @@ export default function TestAssessmentRoom() {
                                 <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
                                   <Check size={12} /> Sent
                                 </span>
+                              ) : student.whatsappStatus === 'sending' ? (
+                                <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
+                                  <RefreshCw size={11} className="animate-spin" /> Sending
+                                </span>
+                              ) : student.whatsappStatus === 'failed' ? (
+                                <span
+                                  className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200"
+                                  title={student.whatsappError || 'Failed'}
+                                >
+                                  <AlertCircle size={12} /> Failed
+                                </span>
+                              ) : !student.phone || student.whatsappStatus === 'missing_phone' ? (
+                                <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
+                                  No Phone
+                                </span>
                               ) : (
                                 <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md">
                                   Ready
@@ -800,11 +966,21 @@ export default function TestAssessmentRoom() {
                               )}
 
                               <button
-                                onClick={() => openWhatsAppDirect(student)}
-                                className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-100/70 hover:bg-emerald-200/80 px-2.5 py-1 rounded-lg transition-all"
-                                title="Send directly to student WhatsApp"
+                                onClick={() => handleSendPdfViaBot(student)}
+                                disabled={!student.phone || sendingStudentId === student.id}
+                                className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-100/70 hover:bg-emerald-200/80 px-2.5 py-1 rounded-lg transition-all disabled:opacity-40"
+                                title="Auto-send Result PDF attachment via WhatsApp Bot"
                               >
-                                <Send size={11} /> Send
+                                <Send size={11} />
+                                {sendingStudentId === student.id ? 'Sending...' : 'Send PDF'}
+                              </button>
+                              <button
+                                onClick={() => openWhatsAppManualFallback(student)}
+                                disabled={!student.phone}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-700 px-1.5 py-1 rounded-md hover:bg-slate-100 disabled:opacity-40"
+                                title="Open manual wa.me link"
+                              >
+                                <ExternalLink size={11} />
                               </button>
                             </div>
                           </td>
@@ -816,6 +992,72 @@ export default function TestAssessmentRoom() {
               </div>
             </div>
 
+          </div>
+        )}
+
+        {/* WHATSAPP QR CONNECT MODAL */}
+        {isQrModalOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 text-center">
+              <h3 className="text-lg font-extrabold text-slate-900 mb-1">
+                Connect Matrix WhatsApp Bot
+              </h3>
+              <p className="text-xs text-slate-500 mb-4">
+                Scan once with the coaching office WhatsApp number (Linked Devices). Session saves locally.
+              </p>
+
+              {waStatus.status === 'connected' ? (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-5 mb-5">
+                  <CheckCircle2 size={36} className="text-emerald-600 mx-auto mb-2" />
+                  <p className="text-sm font-bold text-emerald-900">
+                    Connected: {waStatus.connectedName || 'Matrix Office'}
+                  </p>
+                  <p className="text-xs font-mono text-emerald-700 mt-1">
+                    {waStatus.connectedPhone}
+                  </p>
+                </div>
+              ) : waStatus.qrDataUrl ? (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-4 inline-block">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={waStatus.qrDataUrl}
+                    alt="WhatsApp Web QR Code"
+                    className="w-56 h-56 mx-auto rounded-lg"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-2">
+                    WhatsApp -&gt; Settings -&gt; Linked Devices -&gt; Link a Device
+                  </p>
+                </div>
+              ) : (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-8 mb-4">
+                  <RefreshCw size={28} className="animate-spin text-primary-600 mx-auto mb-2" />
+                  <p className="text-xs font-semibold text-slate-600">
+                    Starting WhatsApp Web socket &amp; generating QR...
+                  </p>
+                </div>
+              )}
+
+              {waStatus.lastError && (
+                <p className="text-xs text-rose-600 font-medium mb-3">{waStatus.lastError}</p>
+              )}
+
+              <div className="flex items-center justify-center gap-2">
+                {waStatus.status === 'connected' && (
+                  <button
+                    onClick={handleLogoutWhatsApp}
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200"
+                  >
+                    Disconnect / Unlink
+                  </button>
+                )}
+                <button
+                  onClick={() => setIsQrModalOpen(false)}
+                  className="px-5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
