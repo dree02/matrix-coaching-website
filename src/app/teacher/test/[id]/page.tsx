@@ -353,9 +353,13 @@ export default function TestAssessmentRoom() {
   }
 
   // Send WhatsApp PDFs to ALL eligible verified students automatically
-  const handleSendAllWhatsApp = async () => {
+  const handleSendAllWhatsApp = async (forceResend = false) => {
     if (!test || !test.students) return
-    if (waStatus.status !== 'connected') {
+    const liveRes = await fetch('/api/whatsapp', { cache: 'no-store' }).catch(() => null)
+    const liveWa = liveRes && liveRes.ok ? await liveRes.json() : waStatus
+    setWaStatus(liveWa)
+
+    if (liveWa.status !== 'connected') {
       await handleConnectWhatsApp()
       return
     }
@@ -363,11 +367,17 @@ export default function TestAssessmentRoom() {
       const res = await fetch(`/api/teacher/tests/${testId}/whatsapp/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sendAll: true })
+        body: JSON.stringify({ sendAll: true, forceResend })
       })
       const data = await res.json()
       if (!res.ok) {
         alert(data.error || 'Failed to start batch WhatsApp dispatch')
+        return
+      }
+      if (data.alreadySentAll && !forceResend) {
+        if (confirm(`All ${data.validCount} verified student(s) already show Sent. Re-send Result PDFs to everyone anyway?`)) {
+          await handleSendAllWhatsApp(true)
+        }
         return
       }
       await fetchWaStatus()
@@ -494,7 +504,7 @@ export default function TestAssessmentRoom() {
                   : 'Connect WhatsApp Bot'}
               </button>
               <button
-                onClick={handleSendAllWhatsApp}
+                onClick={() => handleSendAllWhatsApp(false)}
                 disabled={Boolean(waStatus.batch?.running)}
                 className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-sm transition-all disabled:opacity-50"
               >

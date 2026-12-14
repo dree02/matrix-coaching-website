@@ -32,6 +32,7 @@ interface WaSingleton {
   connectedName: string | null
   lastError: string | null
   connectingPromise: Promise<void> | null
+  reconnectTimer: ReturnType<typeof setTimeout> | null
   manualDisconnect: boolean
   batch: WaBatchProgress | null
 }
@@ -50,6 +51,7 @@ const state: WaSingleton =
     connectedName: null,
     lastError: null,
     connectingPromise: null,
+    reconnectTimer: null,
     manualDisconnect: false,
     batch: null
   })
@@ -94,6 +96,20 @@ export function hasSavedSession(): boolean {
 }
 
 async function initSocket() {
+  if (state.reconnectTimer) {
+    clearTimeout(state.reconnectTimer)
+    state.reconnectTimer = null
+  }
+  if (state.sock) {
+    const prevSock = state.sock
+    state.sock = null
+    try {
+      prevSock.end(undefined)
+    } catch {
+      // Ignore cleanup errors on superseded socket
+    }
+  }
+
   fs.mkdirSync(AUTH_DIR, { recursive: true })
   // eslint-disable-next-line react-hooks/rules-of-hooks
   const { state: authState, saveCreds } = await useMultiFileAuthState(AUTH_DIR)
@@ -109,6 +125,8 @@ async function initSocket() {
     logger: pino({ level: 'silent' }),
     browser: Browsers.macOS('Matrix Academy Portal'),
     printQRInTerminal: false,
+    syncFullHistory: false,
+    markOnlineOnConnect: false,
     generateHighQualityLinkPreview: false
   })
 
@@ -117,12 +135,17 @@ async function initSocket() {
   sock.ev.on('creds.update', saveCreds)
 
   sock.ev.on('connection.update', async (update) => {
+    // Ignore events from stale replaced sockets
+    if (state.sock !== sock) return
+
     const { connection, lastDisconnect, qr } = update
 
     if (qr) {
       try {
         state.qrDataUrl = await QRCode.toDataURL(qr, { width: 280, margin: 2 })
         state.status = 'qr'
+        state.connectedPhone = null
+        state.connectedName = null
       } catch (err) {
         console.error('QR generation error:', err)
       }
@@ -142,6 +165,7 @@ async function initSocket() {
       const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)
         ?.output?.statusCode
       const isLoggedOut = statusCode === DisconnectReason.loggedOut
+      const isReplaced = statusCode === DisconnectReason.connectionReplaced
 
       state.sock = null
       state.qrDataUrl = null
@@ -155,9 +179,16 @@ async function initSocket() {
         return
       }
 
+      if (isReplaced) {
+        state.status = 'disconnected'
+        state.lastError = 'WhatsApp session replaced by another window.'
+        return
+      }
+
       if (!state.manualDisconnect) {
         state.status = 'connecting'
-        setTimeout(() => {
+        state.reconnectTimer = setTimeout(() => {
+          state.reconnectTimer = null
           connectWhatsApp().catch((err) => {
             state.status = 'disconnected'
             state.lastError = err?.message || 'Reconnect failed'
@@ -174,6 +205,9 @@ export async function connectWhatsApp() {
   if (state.status === 'connected' && state.sock) {
     return getWhatsAppStatus()
   }
+  if ((state.status === 'qr' || state.status === 'connecting') && state.sock) {
+    return getWhatsAppStatus()
+  }
   if (state.connectingPromise) {
     await state.connectingPromise
     return getWhatsAppStatus()
@@ -188,6 +222,10 @@ export async function connectWhatsApp() {
 
 export async function logoutWhatsApp() {
   state.manualDisconnect = true
+  if (state.reconnectTimer) {
+    clearTimeout(state.reconnectTimer)
+    state.reconnectTimer = null
+  }
   try {
     await state.sock?.logout()
   } catch {
@@ -281,7 +319,7 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-export function startBatchWhatsAppDispatch(testId: string) {
+export function startBatchWhatsAppDispatch(testId: string, forceResend = false) {
   if (state.status !== 'connected' || !state.sock) {
     throw new Error('WhatsApp bot is not connected. Scan QR first.')
   }
@@ -305,16 +343,26 @@ export function startBatchWhatsAppDispatch(testId: string) {
     phoneStatus?: string
   }>
 
-  const eligible = allStudents.filter(
+  const validPhoneStudents = allStudents.filter(
     (s) =>
-      s.whatsappStatus !== 'sent' &&
       normalizeWhatsAppDigits(s.phone) !== null &&
-      s.pdfUrl &&
+      Boolean(s.pdfUrl) &&
       s.phoneStatus !== 'mismatch'
   )
 
+  const eligible = forceResend
+    ? validPhoneStudents
+    : validPhoneStudents.filter((s) => s.whatsappStatus !== 'sent')
+
   if (eligible.length === 0) {
-    throw new Error('No eligible pending students with verified 10-digit WhatsApp numbers')
+    if (validPhoneStudents.length > 0) {
+      return {
+        batch: null,
+        alreadySentAll: true,
+        validCount: validPhoneStudents.length
+      }
+    }
+    throw new Error('No eligible students with verified 10-digit WhatsApp numbers')
   }
 
   state.batch = {
@@ -367,5 +415,5 @@ export function startBatchWhatsAppDispatch(testId: string) {
     }
   })()
 
-  return state.batch
+  return { batch: state.batch, alreadySentAll: false, validCount: validPhoneStudents.length }
 }

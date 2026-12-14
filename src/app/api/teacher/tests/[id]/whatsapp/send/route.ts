@@ -25,8 +25,8 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     }
 
     if (body?.sendAll) {
-      const batch = startBatchWhatsAppDispatch(id)
-      return NextResponse.json({ success: true, batch })
+      const result = startBatchWhatsAppDispatch(id, Boolean(body?.forceResend))
+      return NextResponse.json({ success: true, ...result })
     }
 
     const { studentId } = body || {}
