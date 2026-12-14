@@ -78,6 +78,16 @@ This document is loaded automatically by `grade_paper.py` on every grading run s
 - **2026-12-13 (Batch 5 — Scans 26–28):**
   - Caught Q32 (`x+y=66 -> 354/372`) & Q33 (`x=0.34`, swapped `30°/60°`) hallucinations on `Supriya` (`51.5 -> 42/80`), plus daily 429 quota exhaustion on `3.5-flash-lite` (`0/7`).
   - Fix applied: Switched `call_gemini_vision` to per-(model, key) cooldown with `gemini-3-flash-preview` / `gemini-3.1-flash-lite` priority, added Q32 (`354/372`) & Q33 (`0.34`) rules; converged all 28/28 sheets.
+- **2026-12-14 (Full 37-Sheet Page-by-Page Visual Audit — Batches 1–6):**
+  - Visually inspected all **759 pages** across `student_scan_1.pdf` through `student_scan_37.pdf` and rebuilt all 37 `grades/*.json` and `result_sheets/*.pdf`.
+  - Systemic misses corrected across sheets: blank MCQ rows / crossed-out attempts graded from rough margins; fabricated Q30/Q32/Q38 proofs where pages were unattempted or diagram-only; `"median bisects the vertex angle"` invalid AA proofs in Q30 (`1/3`, never `3/3`); Q34 missing-frequency sheets using wrong `ui` sign or fudged `f1=28, f2=24` without solving a second equation; missed valid work outside narrow `page_map` windows (e.g. `Aryan Dhal` Q24–Q27, Q31, Q36, Q37; `Anisha` `"ON LAST PAGE"` Q28).
+
+15. **Full 37-Sheet Visual Audit Calibration Rules:**
+    - **MCQs (`Q1–Q20`):** Blank answer rows (`0/1`) NEVER get credit from incomplete/wrong margin rough work; always enforce exact printed option letter `(A/B/C/D)` (`Q12` MUST be `(C) -1, 7`, `Q10` MUST be `(D) -3, 5`, `Q15` MUST be `(C) 36 cm^2`).
+    - **Q30 Similarity Proof:** NEVER award `3/3` if the student claims medians `AD, PM` bisect angles (`angle BAD = angle QPM`) or equal `90°` (`angle ADB = angle PMQ = 90°`) to use AA instead of `BC = 2BD, QR = 2QM` + SAS (`1/3` to `2/3` max).
+    - **Q26 Irrationality Proof:** Dropping the cross term `+2√6` when squaring (`(√2+√3)^2 = 5`, `0.5/3` max) or multiplying by `√2` to prove `2+√6` irrational without linking back to `√2+√3` (`1/3` max) NEVER earns `3/3`.
+    - **Q33 Arithmetic & Units:** Verify `3600 × 3 = 10800 m` and `10800 - 3600 = 7200 m` literally (`11800` / fudged `7200` deducts `1` mark -> `4/5`); wrong unit (`240 km/hr`) deducts `0.5` mark (`4.5/5`).
+    - **Unmapped & Back-Page Continuations:** Always check `"ON LAST PAGE"` notes and high-page-number tails (`p26–p30`) so valid solutions (e.g. Q24–Q37) are never zeroed out due to narrow `page_map` spans.
 
 13. **Strict Question-Topic Match & Literal Number Verification:**
     - NEVER treat another question's solution attached via neighbor pages as the target question (e.g., if `page_map["35"]` or `page_map["38"]` includes Q33's `3600√3 / 240 m/s` pages, `Q35` = **`0/5`** and `Q38` = **`0/4`** unless their own exact problems—inscribed circle `r=4` / house-tower shadows `100m, 40m, 60m`—are solved!).
