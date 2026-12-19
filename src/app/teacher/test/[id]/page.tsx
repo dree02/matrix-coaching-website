@@ -20,8 +20,13 @@ import {
   RefreshCw,
   PlusCircle,
   Check,
-  Phone
+  Phone,
+  Copy,
+  Lock,
+  Unlock,
+  Link2
 } from 'lucide-react'
+import AnswerSheetPicker, { PhotoPageItem } from '@/components/upload/AnswerSheetPicker'
 
 interface Student {
   id: string
@@ -31,9 +36,12 @@ interface Student {
   score: string
   totalMarks: number
   pdfUrl: string
+  submissionFile?: string
+  status?: 'submitted' | 'graded'
   whatsappStatus: 'sent' | 'ready' | 'failed' | 'sending' | 'missing_phone'
   whatsappError?: string
   gradedAt?: string
+  submittedAt?: string
 }
 
 interface WaBotStatus {
@@ -71,6 +79,7 @@ interface TestDetails {
   status: string
   questionPaperUrl?: string
   answerKeyPdfUrl?: string
+  submissionsOpen?: boolean
   studentsCount: number
   students: Student[]
 }
@@ -97,10 +106,13 @@ export default function TestAssessmentRoom() {
   // Upload & WhatsApp Bot states
   const [uploadMode, setUploadMode] = useState<'pdf' | 'camera'>('pdf')
   const [uploadFiles, setUploadFiles] = useState<File[]>([])
+  const [uploadPhotos, setUploadPhotos] = useState<PhotoPageItem[]>([])
   const [gradingInProgress, setGradingInProgress] = useState(false)
+  const [gradingStudentId, setGradingStudentId] = useState<string | null>(null)
   const [generatingKey, setGeneratingKey] = useState(false)
   const [sendingStudentId, setSendingStudentId] = useState<string | null>(null)
   const [isQrModalOpen, setIsQrModalOpen] = useState(false)
+  const [copiedLink, setCopiedLink] = useState(false)
   const [waStatus, setWaStatus] = useState<WaBotStatus>({
     status: 'disconnected',
     qrDataUrl: null,
@@ -147,15 +159,22 @@ export default function TestAssessmentRoom() {
     }
   }
 
-  // Real grade student submissions
+  // Real grade student submissions (PDFs or snapped camera photos)
   const handleStartGrading = async () => {
-    if (uploadFiles.length === 0) return
+    const isCamera = uploadMode === 'camera'
+    if (isCamera ? uploadPhotos.length === 0 : uploadFiles.length === 0) return
     setGradingInProgress(true)
 
     const fd = new FormData()
-    uploadFiles.forEach((file) => {
-      fd.append('files', file)
-    })
+    fd.append('mode', uploadMode)
+    if (isCamera) {
+      uploadPhotos.forEach((p) => fd.append('files', p.file))
+      fd.append('rotations', JSON.stringify(uploadPhotos.map((p) => p.rotation)))
+    } else {
+      uploadFiles.forEach((file) => {
+        fd.append('files', file)
+      })
+    }
 
     try {
       const res = await fetch(`/api/teacher/tests/${testId}/grade`, {
@@ -171,6 +190,8 @@ export default function TestAssessmentRoom() {
             studentsCount: data.students.length
           })
         }
+        uploadPhotos.forEach((p) => URL.revokeObjectURL(p.url))
+        setUploadPhotos([])
         setUploadFiles([])
         setActiveTab('results')
         alert(`Grading completed! ${data.gradedCount} new result sheets generated.`)
@@ -183,6 +204,55 @@ export default function TestAssessmentRoom() {
     } finally {
       setGradingInProgress(false)
     }
+  }
+
+  const handleGradeSingleSubmitted = async (studentId: string) => {
+    setGradingStudentId(studentId)
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/grade`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ studentId })
+      })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        alert(data.error || 'Failed to grade submission')
+        return
+      }
+      if (test && data.students) {
+        setTest({ ...test, students: data.students, studentsCount: data.students.length })
+      }
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Error grading submission')
+    } finally {
+      setGradingStudentId(null)
+    }
+  }
+
+  const handleToggleSubmissions = async () => {
+    if (!test) return
+    const nextOpen = test.submissionsOpen === false
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ submissionsOpen: nextOpen })
+      })
+      const data = await res.json()
+      if (res.ok && data.test) {
+        setTest(data.test)
+      }
+    } catch (e) {
+      console.error('Failed toggling submissions:', e)
+    }
+  }
+
+  const handleCopyStudentLink = () => {
+    if (typeof window === 'undefined') return
+    const link = `${window.location.origin}/submit/${testId}`
+    navigator.clipboard?.writeText(link)
+    setCopiedLink(true)
+    setTimeout(() => setCopiedLink(false), 2000)
   }
 
   const fetchWaStatus = async () => {
@@ -739,106 +809,103 @@ export default function TestAssessmentRoom() {
         {/* TAB 2: UPLOAD ANSWER SHEETS */}
         {activeTab === 'upload' && (
           <div className="max-w-3xl mx-auto space-y-6">
-            <div className="bg-white p-8 rounded-2xl border border-slate-200 shadow-sm text-center">
-              <div className="inline-flex p-3 bg-primary-50 text-primary-600 rounded-2xl mb-4">
-                <Upload size={32} />
-              </div>
-              <h2 className="text-xl font-bold text-slate-900 mb-1">
-                Zero-Typing Student Sheet Upload
-              </h2>
-              <p className="text-xs text-slate-500 max-w-md mx-auto mb-6">
-                Students write their <b>Name</b> and <b>WhatsApp Phone Number</b> on Page 1. 
-                AI automatically reads their handwriting and names the Result PDF!
-              </p>
-
-              {/* Mode Toggle */}
-              <div className="inline-flex p-1 bg-slate-100 rounded-xl mb-6">
-                <button
-                  onClick={() => setUploadMode('pdf')}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                    uploadMode === 'pdf' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500'
-                  }`}
-                >
-                  Upload PDFs (Adobe Scan)
-                </button>
-                <button
-                  onClick={() => setUploadMode('camera')}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                    uploadMode === 'camera' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500'
-                  }`}
-                >
-                  Take Photos (Phone Camera)
-                </button>
-              </div>
-
-              {uploadMode === 'pdf' ? (
-                <div className="border-2 border-dashed border-slate-200 hover:border-primary-400 rounded-2xl p-8 transition-colors bg-slate-50/50 cursor-pointer">
-                  <FileText size={40} className="mx-auto text-slate-400 mb-2" />
-                  <p className="text-sm font-bold text-slate-700">
-                    Drag and drop student PDFs here
-                  </p>
-                  <p className="text-xs text-slate-400 mt-1 mb-4">
-                    Supports multiple files at once (.pdf)
-                  </p>
-                  <label className="inline-flex items-center gap-1.5 bg-primary-600 hover:bg-primary-700 text-white font-semibold text-xs px-4 py-2 rounded-xl cursor-pointer shadow-sm">
-                    <Upload size={14} /> Choose PDF Files
-                    <input
-                      type="file"
-                      multiple
-                      accept=".pdf"
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files) {
-                          setUploadFiles(Array.from(e.target.files))
-                        }
-                      }}
-                    />
-                  </label>
-                </div>
-              ) : (
-                <div className="border-2 border-dashed border-slate-200 rounded-2xl p-8 bg-slate-50/50">
-                  <Camera size={40} className="mx-auto text-slate-400 mb-2" />
-                  <p className="text-sm font-bold text-slate-700">
-                    Snap Photos of Student Pages
-                  </p>
-                  <p className="text-xs text-slate-400 mt-1 mb-4">
-                    Take photo of Page 1 (with student name & phone), then Page 2 & 3.
-                  </p>
-                  <label className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs px-4 py-2 rounded-xl cursor-pointer shadow-sm">
-                    <Camera size={14} /> Open Camera to Snap
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-              )}
-
-              {uploadFiles.length > 0 && (
-                <div className="mt-6 text-left bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <p className="text-xs font-bold text-slate-700 mb-2">
-                    Selected Files ({uploadFiles.length}):
-                  </p>
-                  <div className="max-h-32 overflow-y-auto space-y-1 text-xs text-slate-600">
-                    {uploadFiles.map((f, i) => (
-                      <div key={i} className="flex items-center justify-between py-1 border-b border-slate-200/60">
-                        <span>{f.name}</span>
-                        <span className="text-slate-400">{(f.size / 1024 / 1024).toFixed(1)} MB</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  <button
-                    onClick={handleStartGrading}
-                    disabled={gradingInProgress}
-                    className="w-full mt-4 bg-primary-600 hover:bg-primary-700 text-white font-bold py-2.5 rounded-xl text-xs shadow-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-all"
+            {/* Student Self-Upload Link Card */}
+            <div className="bg-gradient-to-r from-emerald-50 to-teal-50 p-5 rounded-2xl border border-emerald-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Link2 size={16} className="text-emerald-700" />
+                  <h3 className="text-sm font-extrabold text-emerald-950">
+                    Share Student Self-Upload Link
+                  </h3>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                      test.submissionsOpen === false
+                        ? 'bg-rose-100 text-rose-700'
+                        : 'bg-emerald-200 text-emerald-900'
+                    }`}
                   >
-                    <Sparkles size={16} className={gradingInProgress ? 'animate-spin' : ''} />
-                    {gradingInProgress ? 'Grading with 8 Free Gemini Keys (Please wait)...' : 'Start AI Batch Grading'}
-                  </button>
+                    {test.submissionsOpen === false ? 'Closed' : 'Open'}
+                  </span>
                 </div>
+                <p className="text-xs text-emerald-800">
+                  Students enter Name + WhatsApp number, snap/upload pages, preview &amp; edit before closing. Zero OCR phone mistakes!
+                </p>
+                <p className="text-[11px] font-mono text-emerald-900 bg-white/80 border border-emerald-200 rounded-lg px-2.5 py-1 inline-block">
+                  {typeof window !== 'undefined' ? `${window.location.origin}/submit/${testId}` : `/submit/${testId}`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCopyStudentLink}
+                  className="inline-flex items-center gap-1.5 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold text-xs px-3.5 py-2 rounded-xl"
+                >
+                  {copiedLink ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedLink ? 'Copied!' : 'Copy Link'}
+                </button>
+                <a
+                  href={`/submit/${testId}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold text-xs px-3 py-2 rounded-xl"
+                >
+                  <ExternalLink size={13} /> Open
+                </a>
+                <button
+                  type="button"
+                  onClick={handleToggleSubmissions}
+                  className={`inline-flex items-center gap-1.5 font-bold text-xs px-3.5 py-2 rounded-xl ${
+                    test.submissionsOpen === false
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                  }`}
+                >
+                  {test.submissionsOpen === false ? <Unlock size={13} /> : <Lock size={13} />}
+                  {test.submissionsOpen === false ? 'Re-open' : 'Close Uploads'}
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm space-y-5">
+              <div className="text-center">
+                <div className="inline-flex p-3 bg-primary-50 text-primary-600 rounded-2xl mb-3">
+                  <Upload size={28} />
+                </div>
+                <h2 className="text-xl font-bold text-slate-900 mb-1">
+                  Teacher Backup Upload
+                </h2>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  Upload PDFs or snap/preview camera photos directly (zoom, rotate, reorder, or delete blurry pages before grading).
+                </p>
+              </div>
+
+              <AnswerSheetPicker
+                mode={uploadMode}
+                onModeChange={setUploadMode}
+                pdfFile={null}
+                onPdfFileChange={() => {}}
+                photos={uploadPhotos}
+                onPhotosChange={setUploadPhotos}
+                allowMultiplePdfs={true}
+                extraPdfFiles={uploadFiles}
+                onExtraPdfFilesChange={setUploadFiles}
+                disabled={gradingInProgress}
+              />
+
+              {((uploadMode === 'camera' && uploadPhotos.length > 0) ||
+                (uploadMode === 'pdf' && uploadFiles.length > 0)) && (
+                <button
+                  onClick={handleStartGrading}
+                  disabled={gradingInProgress}
+                  className="w-full bg-primary-600 hover:bg-primary-700 text-white font-bold py-3 rounded-xl text-xs shadow-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-all"
+                >
+                  <Sparkles size={16} className={gradingInProgress ? 'animate-spin' : ''} />
+                  {gradingInProgress
+                    ? 'Grading with Free Gemini Keys (Please wait)...'
+                    : uploadMode === 'camera'
+                      ? `Combine ${uploadPhotos.length} Photo(s) & Grade`
+                      : `Start AI Batch Grading (${uploadFiles.length} PDF)`}
+                </button>
               )}
             </div>
           </div>
@@ -959,19 +1026,36 @@ export default function TestAssessmentRoom() {
                             )}
                           </td>
                           <td className="py-3 px-4 text-center">
-                            <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-blue-50 text-blue-700 border border-blue-200">
-                              {student.score}
-                            </span>
+                            {student.status === 'submitted' || student.score === 'Pending' ? (
+                              <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                Pending
+                              </span>
+                            ) : (
+                              <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-blue-50 text-blue-700 border border-blue-200">
+                                {student.score}
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-center">
-                            <a
-                              href={student.pdfUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-xs font-bold text-primary-600 hover:text-primary-700 bg-primary-50 hover:bg-primary-100 px-2.5 py-1 rounded-lg transition-colors"
-                            >
-                              <Eye size={12} /> View PDF
-                            </a>
+                            {student.status === 'submitted' || !student.pdfUrl ? (
+                              <button
+                                onClick={() => handleGradeSingleSubmitted(student.id)}
+                                disabled={gradingStudentId === student.id}
+                                className="inline-flex items-center gap-1 text-xs font-bold text-white bg-primary-600 hover:bg-primary-700 px-3 py-1.5 rounded-lg disabled:opacity-50"
+                              >
+                                <Sparkles size={12} className={gradingStudentId === student.id ? 'animate-spin' : ''} />
+                                {gradingStudentId === student.id ? 'Grading...' : 'Grade Now'}
+                              </button>
+                            ) : (
+                              <a
+                                href={student.pdfUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-xs font-bold text-primary-600 hover:text-primary-700 bg-primary-50 hover:bg-primary-100 px-2.5 py-1 rounded-lg transition-colors"
+                              >
+                                <Eye size={12} /> View PDF
+                              </a>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-center">
                             <div className="flex items-center justify-center gap-2">
@@ -1002,7 +1086,7 @@ export default function TestAssessmentRoom() {
 
                               <button
                                 onClick={() => handleSendPdfViaBot(student)}
-                                disabled={!student.phone || sendingStudentId === student.id}
+                                disabled={!student.phone || !student.pdfUrl || sendingStudentId === student.id}
                                 className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-100/70 hover:bg-emerald-200/80 px-2.5 py-1 rounded-lg transition-all disabled:opacity-40"
                                 title="Auto-send Result PDF attachment via WhatsApp Bot"
                               >

@@ -87,6 +87,9 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
         return s
       })
     }
+    if (typeof body.submissionsOpen === 'boolean') {
+      meta.submissionsOpen = body.submissionsOpen
+    }
 
     fs.writeFileSync(metaFile, JSON.stringify(meta, null, 2))
     return NextResponse.json({ success: true, test: meta })
