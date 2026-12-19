@@ -61,6 +61,17 @@ interface WaBotStatus {
   } | null
 }
 
+interface GradingJobStatus {
+  testId: string
+  running: boolean
+  total: number
+  completed: number
+  succeeded: number
+  failed: number
+  currentLabel: string
+  errors: string[]
+}
+
 interface AnswerKeyItem {
   question: string
   correct_answer: string
@@ -113,6 +124,7 @@ export default function TestAssessmentRoom() {
   const [sendingStudentId, setSendingStudentId] = useState<string | null>(null)
   const [isQrModalOpen, setIsQrModalOpen] = useState(false)
   const [copiedLink, setCopiedLink] = useState(false)
+  const [gradingJob, setGradingJob] = useState<GradingJobStatus | null>(null)
   const [waStatus, setWaStatus] = useState<WaBotStatus>({
     status: 'disconnected',
     qrDataUrl: null,
@@ -183,18 +195,20 @@ export default function TestAssessmentRoom() {
       })
       const data = await res.json()
       if (data.success) {
-        if (test) {
+        if (test && data.students) {
           setTest({
             ...test,
             students: data.students,
             studentsCount: data.students.length
           })
         }
+        if (data.job) {
+          setGradingJob(data.job)
+        }
         uploadPhotos.forEach((p) => URL.revokeObjectURL(p.url))
         setUploadPhotos([])
         setUploadFiles([])
         setActiveTab('results')
-        alert(`Grading completed! ${data.gradedCount} new result sheets generated.`)
       } else {
         alert(data.error || 'Grading failed')
       }
@@ -219,6 +233,9 @@ export default function TestAssessmentRoom() {
         alert(data.error || 'Failed to grade submission')
         return
       }
+      if (data.job) {
+        setGradingJob(data.job)
+      }
       if (test && data.students) {
         setTest({ ...test, students: data.students, studentsCount: data.students.length })
       }
@@ -226,6 +243,24 @@ export default function TestAssessmentRoom() {
       alert(err instanceof Error ? err.message : 'Error grading submission')
     } finally {
       setGradingStudentId(null)
+    }
+  }
+
+  const handleGradeAllPending = async () => {
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/grade`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gradeAllPending: true })
+      })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        alert(data.error || 'No pending submissions to grade')
+        return
+      }
+      if (data.job) setGradingJob(data.job)
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Error queueing pending submissions')
     }
   }
 
@@ -267,13 +302,40 @@ export default function TestAssessmentRoom() {
     }
   }
 
+  const fetchGradingStatus = async () => {
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/grade`, { cache: 'no-store' })
+      if (res.ok) {
+        const data = await res.json()
+        setGradingJob(data.job || null)
+      }
+    } catch (e) {
+      console.error('Failed loading grading status:', e)
+    }
+  }
+
   useEffect(() => {
     if (testId) {
       loadTest()
       fetchWaStatus()
+      fetchGradingStatus()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [testId])
+
+  useEffect(() => {
+    if (!gradingJob?.running) return
+    const timer = setInterval(async () => {
+      await fetchGradingStatus()
+      const res = await fetch(`/api/teacher/tests/${testId}`, { cache: 'no-store' })
+      if (res.ok) {
+        const data = await res.json()
+        if (data.test) setTest(data.test)
+      }
+    }, 2500)
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gradingJob?.running, testId])
 
   useEffect(() => {
     const shouldPoll =
@@ -941,9 +1003,40 @@ export default function TestAssessmentRoom() {
               </button>
             </div>
 
+            {/* Live Background Grading Progress Banner */}
+            {gradingJob && (gradingJob.running || gradingJob.completed > 0) && (
+              <div className="bg-blue-50 border border-blue-200 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <Sparkles size={18} className={`text-primary-600 shrink-0 ${gradingJob.running ? 'animate-spin' : ''}`} />
+                  <div>
+                    <h4 className="font-bold text-slate-900 text-sm">
+                      {gradingJob.running
+                        ? `AI Grading Queue Running (${gradingJob.completed}/${gradingJob.total})`
+                        : `Last Batch Finished: ${gradingJob.succeeded} graded, ${gradingJob.failed} failed`}
+                    </h4>
+                    <p className="text-xs text-slate-600">
+                      {gradingJob.running
+                        ? `Currently checking: ${gradingJob.currentLabel}. You can leave this tab open — results update automatically.`
+                        : gradingJob.errors.length > 0
+                          ? `Errors: ${gradingJob.errors.join(' | ')}`
+                          : 'All queued answer sheets checked cleanly!'}
+                    </p>
+                  </div>
+                </div>
+                <div className="w-full sm:w-44 bg-blue-200/70 rounded-full h-2 overflow-hidden">
+                  <div
+                    className="bg-primary-600 h-2 transition-all duration-500"
+                    style={{
+                      width: `${gradingJob.total > 0 ? Math.round((gradingJob.completed / gradingJob.total) * 100) : 0}%`
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Students Table */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="font-bold text-slate-800 text-sm">
                     Student Result Sheets ({test.students.length} Papers)
@@ -953,8 +1046,26 @@ export default function TestAssessmentRoom() {
                   </p>
                 </div>
 
-                <div className="text-xs text-slate-500 font-semibold">
-                  Exam Total: <span className="text-slate-800 font-bold">{test.totalMarks} Marks</span>
+                <div className="flex items-center gap-3">
+                  {test.students.some((s) => (s.status === 'submitted' || s.score === 'Pending') && s.submissionFile) && (
+                    <button
+                      onClick={handleGradeAllPending}
+                      disabled={Boolean(gradingJob?.running)}
+                      className="inline-flex items-center gap-1.5 bg-primary-600 hover:bg-primary-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl disabled:opacity-50"
+                    >
+                      <Sparkles size={13} />
+                      Grade All Pending (
+                      {
+                        test.students.filter(
+                          (s) => (s.status === 'submitted' || s.score === 'Pending') && s.submissionFile
+                        ).length
+                      }
+                      )
+                    </button>
+                  )}
+                  <div className="text-xs text-slate-500 font-semibold">
+                    Exam Total: <span className="text-slate-800 font-bold">{test.totalMarks} Marks</span>
+                  </div>
                 </div>
               </div>
 
@@ -1095,7 +1206,7 @@ export default function TestAssessmentRoom() {
                               </button>
                               <button
                                 onClick={() => openWhatsAppManualFallback(student)}
-                                disabled={!student.phone}
+                                disabled={!student.phone || !student.pdfUrl}
                                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-700 px-1.5 py-1 rounded-md hover:bg-slate-100 disabled:opacity-40"
                                 title="Open manual wa.me link"
                               >

@@ -29,6 +29,7 @@ yarn-error.log*
 api_keys.txt
 scripts/api_keys.txt
 data/whatsapp-auth/
+data/whatsapp-auth.sqlite*
 .wwebjs_auth/
 
 # Vercel

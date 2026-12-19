@@ -22,7 +22,7 @@ const nextConfig = {
   
   // ✅ Cloudflare Pages compatibility
   experimental: {
-    serverComponentsExternalPackages: ['@whiskeysockets/baileys', 'pino', 'qrcode'],
+    serverComponentsExternalPackages: ['@whiskeysockets/baileys', 'better-sqlite3', 'pino', 'qrcode'],
   },
 }
 

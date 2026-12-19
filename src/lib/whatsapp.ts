@@ -6,7 +6,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
-  useMultiFileAuthState,
+  useSqliteAuthState,
   type WASocket
 } from '@whiskeysockets/baileys'
 
@@ -26,6 +26,7 @@ export interface WaBatchProgress {
 
 interface WaSingleton {
   sock: WASocket | null
+  closeAuthDb: (() => void) | null
   status: WaConnectionStatus
   qrDataUrl: string | null
   connectedPhone: string | null
@@ -45,6 +46,7 @@ const state: WaSingleton =
   globalForWa.__matrixWaState ??
   (globalForWa.__matrixWaState = {
     sock: null,
+    closeAuthDb: null,
     status: 'disconnected',
     qrDataUrl: null,
     connectedPhone: null,
@@ -56,7 +58,7 @@ const state: WaSingleton =
     batch: null
   })
 
-const AUTH_DIR = path.join(process.cwd(), 'data', 'whatsapp-auth')
+const AUTH_DB_PATH = path.join(process.cwd(), 'data', 'whatsapp-auth.sqlite')
 export const BLACKLISTED_PHONES = new Set(['9212355118', '9212355119'])
 
 /**
@@ -92,7 +94,19 @@ export function getWhatsAppStatus() {
 }
 
 export function hasSavedSession(): boolean {
-  return fs.existsSync(path.join(AUTH_DIR, 'creds.json'))
+  return fs.existsSync(AUTH_DB_PATH)
+}
+
+function cleanupAuthDbFiles() {
+  try {
+    state.closeAuthDb?.()
+  } catch {
+    // Ignore close errors
+  }
+  state.closeAuthDb = null
+  for (const suffix of ['', '-wal', '-shm']) {
+    fs.rmSync(`${AUTH_DB_PATH}${suffix}`, { force: true })
+  }
 }
 
 async function initSocket() {
@@ -109,10 +123,17 @@ async function initSocket() {
       // Ignore cleanup errors on superseded socket
     }
   }
+  try {
+    state.closeAuthDb?.()
+  } catch {
+    // Ignore close errors
+  }
+  state.closeAuthDb = null
 
-  fs.mkdirSync(AUTH_DIR, { recursive: true })
+  fs.mkdirSync(path.dirname(AUTH_DB_PATH), { recursive: true })
   // eslint-disable-next-line react-hooks/rules-of-hooks
-  const { state: authState, saveCreds } = await useMultiFileAuthState(AUTH_DIR)
+  const { state: authState, saveCreds, close } = await useSqliteAuthState({ dbPath: AUTH_DB_PATH })
+  state.closeAuthDb = close
   const { version } = await fetchLatestBaileysVersion()
 
   state.manualDisconnect = false
@@ -173,7 +194,7 @@ async function initSocket() {
       state.connectedName = null
 
       if (isLoggedOut) {
-        fs.rmSync(AUTH_DIR, { recursive: true, force: true })
+        cleanupAuthDbFiles()
         state.status = 'disconnected'
         state.lastError = 'WhatsApp logged out. Scan QR again.'
         return
@@ -242,7 +263,7 @@ export async function logoutWhatsApp() {
   state.connectedPhone = null
   state.connectedName = null
   state.lastError = null
-  fs.rmSync(AUTH_DIR, { recursive: true, force: true })
+  cleanupAuthDbFiles()
   return getWhatsAppStatus()
 }
 
