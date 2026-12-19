@@ -4,9 +4,9 @@ import path from 'path'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 
-const execFileAsync = promisify(execFile)
+import { resolvePythonPath } from '@/lib/python'
 
-const PYTHON_PATH = '/Users/dhruvrawat/Desktop/My Work/AI-Grader/ai_grader/venv/bin/python'
+const execFileAsync = promisify(execFile)
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   try {
@@ -34,7 +34,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
     const scriptPath = path.join(process.cwd(), 'scripts', 'generate_key.py')
 
     console.log(`Generating answer key for test ${id}...`)
-    const { stdout, stderr } = await execFileAsync(PYTHON_PATH, [scriptPath, qpPath, outJsonPath, outPdfPath])
+    const { stdout, stderr } = await execFileAsync(resolvePythonPath(), [scriptPath, qpPath, outJsonPath, outPdfPath])
     
     if (stderr) {
       console.warn('Script stderr:', stderr)

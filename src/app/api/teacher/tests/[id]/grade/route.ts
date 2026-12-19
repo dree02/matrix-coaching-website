@@ -4,9 +4,9 @@ import path from 'path'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 
-const execFileAsync = promisify(execFile)
+import { resolvePythonPath } from '@/lib/python'
 
-const PYTHON_PATH = '/Users/dhruvrawat/Desktop/My Work/AI-Grader/ai_grader/venv/bin/python'
+const execFileAsync = promisify(execFile)
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   try {
@@ -49,7 +49,7 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
       try {
         console.log(`Grading submission: ${file.name}...`)
-        const { stdout, stderr } = await execFileAsync(PYTHON_PATH, [
+        const { stdout, stderr } = await execFileAsync(resolvePythonPath(), [
           scriptPath,
           tempPdfPath,
           keyPath,

@@ -401,15 +401,35 @@ export default function TestAssessmentRoom() {
     }
   }
 
-  // Refine key with AI prompt
-  const handleRefineWithAI = () => {
-    if (!aiPrompt) return
+  // Refine key with real Gemini AI prompt
+  const handleRefineWithAI = async () => {
+    const instruction = aiPrompt.trim()
+    if (!instruction) return
     setRefiningKey(true)
-    setTimeout(() => {
-      setRefiningKey(false)
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/answer-key/refine`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instruction, answerKey })
+      })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        alert(data.error || 'Failed to refine answer key with AI')
+        return
+      }
+      setAnswerKey(data.answerKey)
+      setKeyApproved(false)
       setAiPrompt('')
-      alert(`AI updated the marking scheme according to: "${aiPrompt}"`)
-    }, 1200)
+      if (test && data.answerKeyPdfUrl) {
+        setTest({ ...test, answerKeyPdfUrl: data.answerKeyPdfUrl })
+      }
+      alert(`Marking scheme updated by ${data.model || 'Gemini'}. Review and click "Approve & Lock Key".`)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Error refining answer key'
+      alert(msg)
+    } finally {
+      setRefiningKey(false)
+    }
   }
 
   if (loading) {
@@ -617,6 +637,11 @@ export default function TestAssessmentRoom() {
                   placeholder="Tell AI how to adjust marking points..."
                   value={aiPrompt}
                   onChange={(e) => setAiPrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && aiPrompt.trim() && !refiningKey) {
+                      handleRefineWithAI()
+                    }
+                  }}
                   className="flex-1 bg-white border border-slate-200 text-slate-800 text-sm rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary-500 shadow-sm"
                 />
                 <button
