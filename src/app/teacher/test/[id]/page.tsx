@@ -20,18 +20,59 @@ import {
   RefreshCw,
   PlusCircle,
   Check,
-  Phone
+  Phone,
+  Copy,
+  Lock,
+  Unlock,
+  Link2,
+  Trash2
 } from 'lucide-react'
+import AnswerSheetPicker, { PhotoPageItem } from '@/components/upload/AnswerSheetPicker'
+import NoticeBanner, { NoticeState } from '@/components/ui/NoticeBanner'
 
 interface Student {
   id: string
   name: string
   phone: string
+  phoneStatus?: 'verified' | 'mismatch' | 'missing'
   score: string
+  scoreOverridden?: boolean
   totalMarks: number
   pdfUrl: string
-  whatsappStatus: 'sent' | 'ready' | 'failed'
+  submissionFile?: string
+  status?: 'submitted' | 'graded'
+  whatsappStatus: 'sent' | 'ready' | 'failed' | 'sending' | 'missing_phone'
+  whatsappError?: string
   gradedAt?: string
+  submittedAt?: string
+}
+
+interface WaBotStatus {
+  status: 'disconnected' | 'connecting' | 'qr' | 'connected'
+  qrDataUrl: string | null
+  connectedPhone: string | null
+  connectedName: string | null
+  lastError: string | null
+  batch: {
+    testId: string
+    running: boolean
+    total: number
+    completed: number
+    sent: number
+    failed: number
+    currentStudent: string
+  } | null
+}
+
+interface GradingJobStatus {
+  testId: string
+  running: boolean
+  total: number
+  completed: number
+  succeeded: number
+  failed: number
+  currentLabel: string
+  errors: string[]
 }
 
 interface AnswerKeyItem {
@@ -52,6 +93,7 @@ interface TestDetails {
   status: string
   questionPaperUrl?: string
   answerKeyPdfUrl?: string
+  submissionsOpen?: boolean
   studentsCount: number
   students: Student[]
 }
@@ -71,21 +113,259 @@ export default function TestAssessmentRoom() {
   const [aiPrompt, setAiPrompt] = useState('')
   const [refiningKey, setRefiningKey] = useState(false)
 
-  // Edit student phone states
+  // Edit student phone / score / notice states
   const [editingStudentId, setEditingStudentId] = useState<string | null>(null)
   const [editPhoneValue, setEditPhoneValue] = useState('')
+  const [editingScoreId, setEditingScoreId] = useState<string | null>(null)
+  const [editScoreValue, setEditScoreValue] = useState('')
+  const [notice, setNotice] = useState<NoticeState | null>(null)
 
-  // Upload state
+  // Upload & WhatsApp Bot states
   const [uploadMode, setUploadMode] = useState<'pdf' | 'camera'>('pdf')
   const [uploadFiles, setUploadFiles] = useState<File[]>([])
+  const [uploadPhotos, setUploadPhotos] = useState<PhotoPageItem[]>([])
   const [gradingInProgress, setGradingInProgress] = useState(false)
-  const [whatsappSending, setWhatsappSending] = useState(false)
+  const [gradingStudentId, setGradingStudentId] = useState<string | null>(null)
+  const [generatingKey, setGeneratingKey] = useState(false)
+  const [sendingStudentId, setSendingStudentId] = useState<string | null>(null)
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false)
+  const [copiedLink, setCopiedLink] = useState(false)
+  const [gradingJob, setGradingJob] = useState<GradingJobStatus | null>(null)
+  const [waStatus, setWaStatus] = useState<WaBotStatus>({
+    status: 'disconnected',
+    qrDataUrl: null,
+    connectedPhone: null,
+    connectedName: null,
+    lastError: null,
+    batch: null
+  })
+
+  // Real upload question paper & generate key
+  const handleUploadQuestionPaper = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setGeneratingKey(true)
+
+    const fd = new FormData()
+    fd.append('file', file)
+
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/question-paper`, {
+        method: 'POST',
+        body: fd
+      })
+      const data = await res.json()
+      if (data.success) {
+        setAnswerKey(data.answerKey)
+        setKeyApproved(false)
+        if (test) {
+          setTest({
+            ...test,
+            questionPaperUrl: data.questionPaperUrl,
+            answerKeyPdfUrl: data.answerKeyPdfUrl
+          })
+        }
+        setNotice({ type: 'success', message: 'Answer key generated successfully! Review marking points below.' })
+      } else {
+        setNotice({ type: 'error', message: data.error || 'Failed to generate answer key' })
+      }
+    } catch (err: any) {
+      console.error(err)
+      setNotice({ type: 'error', message: err.message || 'Error uploading question paper' })
+    } finally {
+      setGeneratingKey(false)
+    }
+  }
+
+  // Real grade student submissions (PDFs or snapped camera photos)
+  const handleStartGrading = async () => {
+    const isCamera = uploadMode === 'camera'
+    if (isCamera ? uploadPhotos.length === 0 : uploadFiles.length === 0) return
+    setGradingInProgress(true)
+
+    const fd = new FormData()
+    fd.append('mode', uploadMode)
+    if (isCamera) {
+      uploadPhotos.forEach((p) => fd.append('files', p.file))
+      fd.append('rotations', JSON.stringify(uploadPhotos.map((p) => p.rotation)))
+    } else {
+      uploadFiles.forEach((file) => {
+        fd.append('files', file)
+      })
+    }
+
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/grade`, {
+        method: 'POST',
+        body: fd
+      })
+      const data = await res.json()
+      if (data.success) {
+        if (test && data.students) {
+          setTest({
+            ...test,
+            students: data.students,
+            studentsCount: data.students.length
+          })
+        }
+        if (data.job) {
+          setGradingJob(data.job)
+        }
+        uploadPhotos.forEach((p) => URL.revokeObjectURL(p.url))
+        setUploadPhotos([])
+        setUploadFiles([])
+        setActiveTab('results')
+        setNotice({ type: 'success', message: `Queued ${data.queuedCount || 1} paper(s) for AI grading.` })
+      } else {
+        setNotice({ type: 'error', message: data.error || 'Grading failed' })
+      }
+    } catch (err: any) {
+      console.error(err)
+      setNotice({ type: 'error', message: err.message || 'Error during grading' })
+    } finally {
+      setGradingInProgress(false)
+    }
+  }
+
+  const handleGradeSingleSubmitted = async (studentId: string) => {
+    setGradingStudentId(studentId)
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/grade`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ studentId })
+      })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        setNotice({ type: 'error', message: data.error || 'Failed to grade submission' })
+        return
+      }
+      if (data.job) {
+        setGradingJob(data.job)
+      }
+      if (test && data.students) {
+        setTest({ ...test, students: data.students, studentsCount: data.students.length })
+      }
+      setNotice({ type: 'info', message: 'Queued submission for AI grading.' })
+    } catch (err: unknown) {
+      setNotice({ type: 'error', message: err instanceof Error ? err.message : 'Error grading submission' })
+    } finally {
+      setGradingStudentId(null)
+    }
+  }
+
+  const handleGradeAllPending = async () => {
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/grade`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gradeAllPending: true })
+      })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        setNotice({ type: 'error', message: data.error || 'No pending submissions to grade' })
+        return
+      }
+      if (data.job) setGradingJob(data.job)
+      setNotice({ type: 'info', message: `Queued ${data.queuedCount} pending submission(s) for AI grading.` })
+    } catch (err: unknown) {
+      setNotice({ type: 'error', message: err instanceof Error ? err.message : 'Error queueing pending submissions' })
+    }
+  }
+
+  const handleToggleSubmissions = async () => {
+    if (!test) return
+    const nextOpen = test.submissionsOpen === false
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ submissionsOpen: nextOpen })
+      })
+      const data = await res.json()
+      if (res.ok && data.test) {
+        setTest(data.test)
+      }
+    } catch (e) {
+      console.error('Failed toggling submissions:', e)
+    }
+  }
+
+  const handleCopyStudentLink = () => {
+    if (typeof window === 'undefined') return
+    const link = `${window.location.origin}/submit/${testId}`
+    navigator.clipboard?.writeText(link)
+    setCopiedLink(true)
+    setTimeout(() => setCopiedLink(false), 2000)
+  }
+
+  const fetchWaStatus = async () => {
+    try {
+      const res = await fetch('/api/whatsapp', { cache: 'no-store' })
+      if (res.ok) {
+        const data = await res.json()
+        setWaStatus(data)
+      }
+    } catch (e) {
+      console.error('Failed loading WhatsApp status:', e)
+    }
+  }
+
+  const fetchGradingStatus = async () => {
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/grade`, { cache: 'no-store' })
+      if (res.ok) {
+        const data = await res.json()
+        setGradingJob(data.job || null)
+      }
+    } catch (e) {
+      console.error('Failed loading grading status:', e)
+    }
+  }
 
   useEffect(() => {
     if (testId) {
       loadTest()
+      fetchWaStatus()
+      fetchGradingStatus()
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [testId])
+
+  useEffect(() => {
+    if (!gradingJob?.running) return
+    const timer = setInterval(async () => {
+      await fetchGradingStatus()
+      const res = await fetch(`/api/teacher/tests/${testId}`, { cache: 'no-store' })
+      if (res.ok) {
+        const data = await res.json()
+        if (data.test) setTest(data.test)
+      }
+    }, 2500)
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gradingJob?.running, testId])
+
+  useEffect(() => {
+    const shouldPoll =
+      waStatus.status === 'qr' ||
+      waStatus.status === 'connecting' ||
+      Boolean(waStatus.batch?.running && waStatus.batch?.testId === testId)
+    if (!shouldPoll) return
+
+    const timer = setInterval(async () => {
+      await fetchWaStatus()
+      if (waStatus.batch?.testId === testId) {
+        const res = await fetch(`/api/teacher/tests/${testId}`, { cache: 'no-store' })
+        if (res.ok) {
+          const data = await res.json()
+          if (data.test) setTest(data.test)
+        }
+      }
+    }, 2000)
+
+    return () => clearInterval(timer)
+  }, [waStatus.status, waStatus.batch?.running, waStatus.batch?.testId, testId])
 
   const loadTest = async () => {
     try {
@@ -113,72 +393,184 @@ export default function TestAssessmentRoom() {
 
   // Handle phone update for student
   const handleSavePhone = async (studentId: string) => {
-    if (!editPhoneValue) return
     try {
-      await fetch(`/api/teacher/tests/${testId}`, {
+      const res = await fetch(`/api/teacher/tests/${testId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          studentUpdate: { studentId, phone: editPhoneValue }
+          studentUpdate: { studentId, phone: editPhoneValue.trim() }
         })
       })
-      if (test) {
-        setTest({
-          ...test,
-          students: test.students.map((s) =>
-            s.id === studentId ? { ...s, phone: editPhoneValue } : s
-          )
-        })
+      const data = await res.json()
+      if (!res.ok) {
+        setNotice({ type: 'error', message: data.error || 'Invalid mobile number' })
+        return
+      }
+      if (data.test) {
+        setTest(data.test)
       }
       setEditingStudentId(null)
+      setNotice({ type: 'success', message: 'Student phone updated.' })
     } catch (e) {
       console.error('Failed saving phone:', e)
     }
   }
 
-  // Send WhatsApp (1-click free direct link)
-  const openWhatsAppDirect = (student: Student) => {
-    const cleanPhone = student.phone.replace(/[^0-9]/g, '')
-    const fullUrl = typeof window !== 'undefined' ? `${window.location.origin}${student.pdfUrl}` : student.pdfUrl
-    const message = encodeURIComponent(
-      `Hello ${student.name}! 🌟\n\nYour Matrix Academy test results for *${test?.title}* are ready!\n\n` +
-      `📊 *Your Score:* ${student.score}\n` +
-      `📄 *Download Detailed Result Sheet:* ${fullUrl}\n\n` +
-      `Keep up the great work! — Matrix Academy, ${test?.branch}`
-    )
-    window.open(`https://wa.me/${cleanPhone}?text=${message}`, '_blank')
-
-    // Mark as sent
-    fetch(`/api/teacher/tests/${testId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        whatsappStatusUpdate: { studentId: student.id, status: 'sent' }
+  const handleSaveScore = async (studentId: string) => {
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentUpdate: { studentId, score: editScoreValue.trim() }
+        })
       })
-    })
-
-    if (test) {
-      setTest({
-        ...test,
-        students: test.students.map((s) =>
-          s.id === student.id ? { ...s, whatsappStatus: 'sent' } : s
-        )
-      })
+      const data = await res.json()
+      if (!res.ok) {
+        setNotice({ type: 'error', message: data.error || 'Invalid score value' })
+        return
+      }
+      if (data.test) {
+        setTest(data.test)
+      }
+      setEditingScoreId(null)
+      setNotice({ type: 'success', message: 'Score override saved and test average updated.' })
+    } catch (e) {
+      console.error('Failed saving score:', e)
     }
   }
 
-  // Send WhatsApp to ALL students (Batch Free Dispatch)
-  const handleSendAllWhatsApp = () => {
-    if (!test || !test.students) return
-    setWhatsappSending(true)
-    setTimeout(() => {
-      setTest({
-        ...test,
-        students: test.students.map((s) => ({ ...s, whatsappStatus: 'sent' }))
+  const handleDeleteStudent = async (student: Student) => {
+    if (!confirm(`Remove "${student.name}" from this test?`)) return
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deleteStudentId: student.id })
       })
-      setWhatsappSending(false)
-      alert('All WhatsApp result sheets dispatched successfully via WhatsApp Web!')
-    }, 1500)
+      const data = await res.json()
+      if (res.ok && data.test) {
+        setTest(data.test)
+        setNotice({ type: 'info', message: `Removed ${student.name}.` })
+      }
+    } catch (e) {
+      console.error('Failed deleting student:', e)
+    }
+  }
+
+  const handleConnectWhatsApp = async () => {
+    setIsQrModalOpen(true)
+    try {
+      const res = await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'connect' })
+      })
+      if (res.ok) {
+        const data = await res.json()
+        setWaStatus(data)
+      }
+    } catch (e) {
+      console.error('Failed connecting WhatsApp:', e)
+    }
+  }
+
+  const handleLogoutWhatsApp = async () => {
+    try {
+      const res = await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'logout' })
+      })
+      if (res.ok) {
+        setWaStatus(await res.json())
+      }
+    } catch (e) {
+      console.error('Failed logging out WhatsApp:', e)
+    }
+  }
+
+  // Send single student PDF directly via connected Baileys WhatsApp bot
+  const handleSendPdfViaBot = async (student: Student) => {
+    if (waStatus.status !== 'connected') {
+      await handleConnectWhatsApp()
+      return
+    }
+    setSendingStudentId(student.id)
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/whatsapp/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ studentId: student.id })
+      })
+      const data = await res.json()
+      if (data.students && test) {
+        setTest({ ...test, students: data.students })
+      }
+      if (!res.ok) {
+        setNotice({ type: 'error', message: data.error || 'Failed to send PDF via WhatsApp' })
+      } else {
+        setNotice({ type: 'success', message: `Sent PDF to ${student.name} (${student.phone}).` })
+      }
+    } catch (e: any) {
+      setNotice({ type: 'error', message: e.message || 'Error sending WhatsApp PDF' })
+    } finally {
+      setSendingStudentId(null)
+    }
+  }
+
+  // Manual wa.me fallback link (normalized to 91XXXXXXXXXX)
+  const openWhatsAppManualFallback = (student: Student) => {
+    let digits = (student.phone || '').replace(/\D/g, '')
+    if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1)
+    if (digits.length === 10) digits = `91${digits}`
+    if (!/^91[6-9]\d{9}$/.test(digits)) {
+      setNotice({ type: 'error', message: 'Please enter a valid 10-digit Indian mobile number first.' })
+      return
+    }
+    const fullUrl = typeof window !== 'undefined' ? `${window.location.origin}${student.pdfUrl}` : student.pdfUrl
+    const message = encodeURIComponent(
+      `Hello ${student.name}!\n\nYour Matrix Academy test results for *${test?.title}* are ready!\n\n` +
+      `Score: *${student.score}*\n` +
+      `Download Result Sheet: ${fullUrl}\n\n` +
+      `— Matrix Academy, ${test?.branch}`
+    )
+    window.open(`https://wa.me/${digits}?text=${message}`, '_blank')
+  }
+
+  // Send WhatsApp PDFs to ALL eligible verified students automatically
+  const handleSendAllWhatsApp = async (forceResend = false) => {
+    if (!test || !test.students) return
+    const liveRes = await fetch('/api/whatsapp', { cache: 'no-store' }).catch(() => null)
+    const liveWa = liveRes && liveRes.ok ? await liveRes.json() : waStatus
+    setWaStatus(liveWa)
+
+    if (liveWa.status !== 'connected') {
+      await handleConnectWhatsApp()
+      return
+    }
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/whatsapp/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sendAll: true, forceResend })
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setNotice({ type: 'error', message: data.error || 'Failed to start batch WhatsApp dispatch' })
+        return
+      }
+      if (data.alreadySentAll && !forceResend) {
+        if (confirm(`All ${data.validCount} verified student(s) already show Sent. Re-send Result PDFs to everyone anyway?`)) {
+          await handleSendAllWhatsApp(true)
+        }
+        return
+      }
+      await fetchWaStatus()
+      setNotice({ type: 'info', message: 'Started auto PDF WhatsApp dispatch in background.' })
+    } catch (err: any) {
+      setNotice({ type: 'error', message: err.message || 'Error starting WhatsApp batch dispatch' })
+    }
   }
 
   // Save approved answer key
@@ -196,15 +588,38 @@ export default function TestAssessmentRoom() {
     }
   }
 
-  // Refine key with AI prompt
-  const handleRefineWithAI = () => {
-    if (!aiPrompt) return
+  // Refine key with real Gemini AI prompt
+  const handleRefineWithAI = async () => {
+    const instruction = aiPrompt.trim()
+    if (!instruction) return
     setRefiningKey(true)
-    setTimeout(() => {
-      setRefiningKey(false)
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}/answer-key/refine`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instruction, answerKey })
+      })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        setNotice({ type: 'error', message: data.error || 'Failed to refine answer key with AI' })
+        return
+      }
+      setAnswerKey(data.answerKey)
+      setKeyApproved(false)
       setAiPrompt('')
-      alert(`AI updated the marking scheme according to: "${aiPrompt}"`)
-    }, 1200)
+      if (test && data.answerKeyPdfUrl) {
+        setTest({ ...test, answerKeyPdfUrl: data.answerKeyPdfUrl })
+      }
+      setNotice({
+        type: 'success',
+        message: `Marking scheme updated by ${data.model || 'Gemini'}. Review and click "Approve & Lock Key".`
+      })
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Error refining answer key'
+      setNotice({ type: 'error', message: msg })
+    } finally {
+      setRefiningKey(false)
+    }
   }
 
   if (loading) {
@@ -232,7 +647,9 @@ export default function TestAssessmentRoom() {
   return (
     <div className="min-h-screen bg-slate-50 py-8">
       <div className="container mx-auto px-4 max-w-7xl">
-        
+        <div className="mb-4">
+          <NoticeBanner notice={notice} onClose={() => setNotice(null)} />
+        </div>
         {/* Back navigation & Header */}
         <div className="mb-6">
           <Link
@@ -286,12 +703,27 @@ export default function TestAssessmentRoom() {
                 </a>
               )}
               <button
-                onClick={handleSendAllWhatsApp}
-                disabled={whatsappSending}
+                onClick={handleConnectWhatsApp}
+                className={`inline-flex items-center gap-1.5 font-bold px-3.5 py-2 rounded-xl text-xs border transition-all ${
+                  waStatus.status === 'connected'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                <Phone size={13} />
+                {waStatus.status === 'connected'
+                  ? `Bot Connected (${waStatus.connectedPhone || 'Online'})`
+                  : 'Connect WhatsApp Bot'}
+              </button>
+              <button
+                onClick={() => handleSendAllWhatsApp(false)}
+                disabled={Boolean(waStatus.batch?.running)}
                 className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-sm transition-all disabled:opacity-50"
               >
                 <MessageSquare size={14} />
-                {whatsappSending ? 'Sending to All...' : 'Dispatch All to WhatsApp (₹0)'}
+                {waStatus.batch?.running && waStatus.batch?.testId === testId
+                  ? `Sending PDFs (${waStatus.batch.completed}/${waStatus.batch.total})...`
+                  : 'Auto-Send All PDFs (₹0)'}
               </button>
             </div>
           </div>
@@ -343,7 +775,43 @@ export default function TestAssessmentRoom() {
         {/* TAB 1: ANSWER KEY & REVIEW */}
         {activeTab === 'key' && (
           <div className="space-y-6">
-            {/* Back & Forth AI refinement prompt box */}
+            {answerKey.length === 0 ? (
+              <div className="bg-white p-10 rounded-2xl border border-slate-200 text-center max-w-xl mx-auto shadow-sm">
+                <div className="inline-flex p-3 bg-primary-50 text-primary-600 rounded-2xl mb-4">
+                  <FileText size={36} />
+                </div>
+                <h3 className="text-lg font-bold text-slate-900 mb-1">
+                  Upload Question Paper PDF
+                </h3>
+                <p className="text-xs text-slate-500 mb-6 leading-relaxed">
+                  Upload the exam question paper (.pdf). Gemini Flash will read each question and automatically generate a step-by-step marking scheme for your review and approval.
+                </p>
+
+                {generatingKey ? (
+                  <div className="p-6 bg-slate-50 rounded-xl border border-slate-200">
+                    <div className="inline-block animate-spin rounded-full h-8 w-8 border-4 border-primary-500 border-t-transparent mb-2"></div>
+                    <p className="text-xs font-bold text-slate-700">
+                      Analyzing Question Paper with Gemini Flash...
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Generating step-by-step solutions and marks allocation...
+                    </p>
+                  </div>
+                ) : (
+                  <label className="inline-flex items-center gap-2 bg-primary-600 hover:bg-primary-700 text-white font-bold text-xs px-5 py-3 rounded-xl cursor-pointer shadow-sm transition-all">
+                    <Upload size={16} /> Choose Question Paper (.pdf)
+                    <input
+                      type="file"
+                      accept=".pdf"
+                      className="hidden"
+                      onChange={handleUploadQuestionPaper}
+                    />
+                  </label>
+                )}
+              </div>
+            ) : (
+              <>
+                {/* Back & Forth AI refinement prompt box */}
             <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200/80 p-5 rounded-2xl">
               <div className="flex items-center gap-2 mb-2">
                 <Sparkles size={18} className="text-primary-600" />
@@ -352,7 +820,7 @@ export default function TestAssessmentRoom() {
                 </h3>
               </div>
               <p className="text-xs text-slate-600 mb-3">
-                Teacher decides the exact answers. Type any adjustments (e.g. <i>"Give 1 mark for alternate method in Q11"</i> or <i>"Deduct 0.5 if unit is missing in Q1"</i>) and AI will adapt the grading rules.
+                Teacher decides the exact answers. Type any adjustments (e.g. <i>&quot;Give 1 mark for alternate method in Q11&quot;</i> or <i>&quot;Deduct 0.5 if unit is missing in Q1&quot;</i>) and AI will adapt the grading rules.
               </p>
 
               <div className="flex gap-2">
@@ -361,6 +829,11 @@ export default function TestAssessmentRoom() {
                   placeholder="Tell AI how to adjust marking points..."
                   value={aiPrompt}
                   onChange={(e) => setAiPrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && aiPrompt.trim() && !refiningKey) {
+                      handleRefineWithAI()
+                    }
+                  }}
                   className="flex-1 bg-white border border-slate-200 text-slate-800 text-sm rounded-xl px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary-500 shadow-sm"
                 />
                 <button
@@ -450,120 +923,111 @@ export default function TestAssessmentRoom() {
                 </table>
               </div>
             </div>
-          </div>
+          </>
         )}
+      </div>
+    )}
 
         {/* TAB 2: UPLOAD ANSWER SHEETS */}
         {activeTab === 'upload' && (
           <div className="max-w-3xl mx-auto space-y-6">
-            <div className="bg-white p-8 rounded-2xl border border-slate-200 shadow-sm text-center">
-              <div className="inline-flex p-3 bg-primary-50 text-primary-600 rounded-2xl mb-4">
-                <Upload size={32} />
-              </div>
-              <h2 className="text-xl font-bold text-slate-900 mb-1">
-                Zero-Typing Student Sheet Upload
-              </h2>
-              <p className="text-xs text-slate-500 max-w-md mx-auto mb-6">
-                Students write their <b>Name</b> and <b>WhatsApp Phone Number</b> on Page 1. 
-                AI automatically reads their handwriting and names the Result PDF!
-              </p>
-
-              {/* Mode Toggle */}
-              <div className="inline-flex p-1 bg-slate-100 rounded-xl mb-6">
-                <button
-                  onClick={() => setUploadMode('pdf')}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                    uploadMode === 'pdf' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500'
-                  }`}
-                >
-                  Upload PDFs (Adobe Scan)
-                </button>
-                <button
-                  onClick={() => setUploadMode('camera')}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                    uploadMode === 'camera' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500'
-                  }`}
-                >
-                  Take Photos (Phone Camera)
-                </button>
-              </div>
-
-              {uploadMode === 'pdf' ? (
-                <div className="border-2 border-dashed border-slate-200 hover:border-primary-400 rounded-2xl p-8 transition-colors bg-slate-50/50 cursor-pointer">
-                  <FileText size={40} className="mx-auto text-slate-400 mb-2" />
-                  <p className="text-sm font-bold text-slate-700">
-                    Drag and drop student PDFs here
-                  </p>
-                  <p className="text-xs text-slate-400 mt-1 mb-4">
-                    Supports multiple files at once (.pdf)
-                  </p>
-                  <label className="inline-flex items-center gap-1.5 bg-primary-600 hover:bg-primary-700 text-white font-semibold text-xs px-4 py-2 rounded-xl cursor-pointer shadow-sm">
-                    <Upload size={14} /> Choose PDF Files
-                    <input
-                      type="file"
-                      multiple
-                      accept=".pdf"
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files) {
-                          setUploadFiles(Array.from(e.target.files))
-                        }
-                      }}
-                    />
-                  </label>
-                </div>
-              ) : (
-                <div className="border-2 border-dashed border-slate-200 rounded-2xl p-8 bg-slate-50/50">
-                  <Camera size={40} className="mx-auto text-slate-400 mb-2" />
-                  <p className="text-sm font-bold text-slate-700">
-                    Snap Photos of Student Pages
-                  </p>
-                  <p className="text-xs text-slate-400 mt-1 mb-4">
-                    Take photo of Page 1 (with student name & phone), then Page 2 & 3.
-                  </p>
-                  <label className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs px-4 py-2 rounded-xl cursor-pointer shadow-sm">
-                    <Camera size={14} /> Open Camera to Snap
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-              )}
-
-              {uploadFiles.length > 0 && (
-                <div className="mt-6 text-left bg-slate-50 p-4 rounded-xl border border-slate-200">
-                  <p className="text-xs font-bold text-slate-700 mb-2">
-                    Selected Files ({uploadFiles.length}):
-                  </p>
-                  <div className="max-h-32 overflow-y-auto space-y-1 text-xs text-slate-600">
-                    {uploadFiles.map((f, i) => (
-                      <div key={i} className="flex items-center justify-between py-1 border-b border-slate-200/60">
-                        <span>{f.name}</span>
-                        <span className="text-slate-400">{(f.size / 1024 / 1024).toFixed(1)} MB</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  <button
-                    onClick={() => {
-                      setGradingInProgress(true)
-                      setTimeout(() => {
-                        setGradingInProgress(false)
-                        setUploadFiles([])
-                        setActiveTab('results')
-                        alert('Grading completed! 30 Result Sheets generated.')
-                      }, 2500)
-                    }}
-                    disabled={gradingInProgress}
-                    className="w-full mt-4 bg-primary-600 hover:bg-primary-700 text-white font-bold py-2.5 rounded-xl text-xs shadow-sm flex items-center justify-center gap-2"
+            {/* Student Self-Upload Link Card */}
+            <div className="bg-gradient-to-r from-emerald-50 to-teal-50 p-5 rounded-2xl border border-emerald-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Link2 size={16} className="text-emerald-700" />
+                  <h3 className="text-sm font-extrabold text-emerald-950">
+                    Share Student Self-Upload Link
+                  </h3>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                      test.submissionsOpen === false
+                        ? 'bg-rose-100 text-rose-700'
+                        : 'bg-emerald-200 text-emerald-900'
+                    }`}
                   >
-                    <Sparkles size={16} />
-                    {gradingInProgress ? 'Grading with 8 Free Gemini Keys...' : 'Start AI Batch Grading'}
-                  </button>
+                    {test.submissionsOpen === false ? 'Closed' : 'Open'}
+                  </span>
                 </div>
+                <p className="text-xs text-emerald-800">
+                  Students enter Name + WhatsApp number, snap/upload pages, preview &amp; edit before closing. Zero OCR phone mistakes!
+                </p>
+                <p className="text-[11px] font-mono text-emerald-900 bg-white/80 border border-emerald-200 rounded-lg px-2.5 py-1 inline-block">
+                  {typeof window !== 'undefined' ? `${window.location.origin}/submit/${testId}` : `/submit/${testId}`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCopyStudentLink}
+                  className="inline-flex items-center gap-1.5 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold text-xs px-3.5 py-2 rounded-xl"
+                >
+                  {copiedLink ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedLink ? 'Copied!' : 'Copy Link'}
+                </button>
+                <a
+                  href={`/submit/${testId}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold text-xs px-3 py-2 rounded-xl"
+                >
+                  <ExternalLink size={13} /> Open
+                </a>
+                <button
+                  type="button"
+                  onClick={handleToggleSubmissions}
+                  className={`inline-flex items-center gap-1.5 font-bold text-xs px-3.5 py-2 rounded-xl ${
+                    test.submissionsOpen === false
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                  }`}
+                >
+                  {test.submissionsOpen === false ? <Unlock size={13} /> : <Lock size={13} />}
+                  {test.submissionsOpen === false ? 'Re-open' : 'Close Uploads'}
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm space-y-5">
+              <div className="text-center">
+                <div className="inline-flex p-3 bg-primary-50 text-primary-600 rounded-2xl mb-3">
+                  <Upload size={28} />
+                </div>
+                <h2 className="text-xl font-bold text-slate-900 mb-1">
+                  Teacher Backup Upload
+                </h2>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  Upload PDFs or snap/preview camera photos directly (zoom, rotate, reorder, or delete blurry pages before grading).
+                </p>
+              </div>
+
+              <AnswerSheetPicker
+                mode={uploadMode}
+                onModeChange={setUploadMode}
+                pdfFile={null}
+                onPdfFileChange={() => {}}
+                photos={uploadPhotos}
+                onPhotosChange={setUploadPhotos}
+                allowMultiplePdfs={true}
+                extraPdfFiles={uploadFiles}
+                onExtraPdfFilesChange={setUploadFiles}
+                disabled={gradingInProgress}
+              />
+
+              {((uploadMode === 'camera' && uploadPhotos.length > 0) ||
+                (uploadMode === 'pdf' && uploadFiles.length > 0)) && (
+                <button
+                  onClick={handleStartGrading}
+                  disabled={gradingInProgress}
+                  className="w-full bg-primary-600 hover:bg-primary-700 text-white font-bold py-3 rounded-xl text-xs shadow-sm flex items-center justify-center gap-2 disabled:opacity-50 transition-all"
+                >
+                  <Sparkles size={16} className={gradingInProgress ? 'animate-spin' : ''} />
+                  {gradingInProgress
+                    ? 'Grading with Free Gemini Keys (Please wait)...'
+                    : uploadMode === 'camera'
+                      ? `Combine ${uploadPhotos.length} Photo(s) & Grade`
+                      : `Start AI Batch Grading (${uploadFiles.length} PDF)`}
+                </button>
               )}
             </div>
           </div>
@@ -573,7 +1037,7 @@ export default function TestAssessmentRoom() {
         {activeTab === 'results' && (
           <div className="space-y-6">
             
-            {/* Free WhatsApp Alert Banner */}
+            {/* Free WhatsApp Bot Banner */}
             <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-emerald-600 text-white rounded-xl">
@@ -581,22 +1045,58 @@ export default function TestAssessmentRoom() {
                 </div>
                 <div>
                   <h4 className="font-bold text-emerald-950 text-sm">
-                    Free WhatsApp Delivery Active (₹0 Cost)
+                    Auto PDF WhatsApp Bot ({waStatus.status === 'connected' ? `Connected: ${waStatus.connectedPhone || 'Office'}` : 'QR Scan Required Once'})
                   </h4>
                   <p className="text-xs text-emerald-800">
-                    AI extracted each student's phone number from Page 1. Click <b>"Send WhatsApp"</b> to open a pre-filled message, or click <b>"Dispatch All"</b> to send via connected WhatsApp Web!
+                    {waStatus.batch?.running && waStatus.batch?.testId === testId
+                      ? `Dispatching PDFs sequentially with anti-ban delay: ${waStatus.batch.completed}/${waStatus.batch.total} done (Sent: ${waStatus.batch.sent}, Failed: ${waStatus.batch.failed}) — Current: ${waStatus.batch.currentStudent}`
+                      : 'Sends the actual Result Sheet PDF file directly to each verified 10-digit student WhatsApp number with 5–8s delay.'}
                   </p>
                 </div>
               </div>
 
-              <span className="text-xs font-bold bg-white text-emerald-800 border border-emerald-300 px-3 py-1.5 rounded-lg whitespace-nowrap shadow-2xs">
-                Zero Meta Fees
-              </span>
+              <button
+                onClick={handleConnectWhatsApp}
+                className="text-xs font-bold bg-white text-emerald-800 border border-emerald-300 hover:bg-emerald-100 px-3 py-1.5 rounded-lg whitespace-nowrap shadow-2xs transition-colors"
+              >
+                {waStatus.status === 'connected' ? 'Bot Status' : 'Scan QR to Connect'}
+              </button>
             </div>
+
+            {/* Live Background Grading Progress Banner */}
+            {gradingJob && (gradingJob.running || gradingJob.completed > 0) && (
+              <div className="bg-blue-50 border border-blue-200 p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <Sparkles size={18} className={`text-primary-600 shrink-0 ${gradingJob.running ? 'animate-spin' : ''}`} />
+                  <div>
+                    <h4 className="font-bold text-slate-900 text-sm">
+                      {gradingJob.running
+                        ? `AI Grading Queue Running (${gradingJob.completed}/${gradingJob.total})`
+                        : `Last Batch Finished: ${gradingJob.succeeded} graded, ${gradingJob.failed} failed`}
+                    </h4>
+                    <p className="text-xs text-slate-600">
+                      {gradingJob.running
+                        ? `Currently checking: ${gradingJob.currentLabel}. You can leave this tab open — results update automatically.`
+                        : gradingJob.errors.length > 0
+                          ? `Errors: ${gradingJob.errors.join(' | ')}`
+                          : 'All queued answer sheets checked cleanly!'}
+                    </p>
+                  </div>
+                </div>
+                <div className="w-full sm:w-44 bg-blue-200/70 rounded-full h-2 overflow-hidden">
+                  <div
+                    className="bg-primary-600 h-2 transition-all duration-500"
+                    style={{
+                      width: `${gradingJob.total > 0 ? Math.round((gradingJob.completed / gradingJob.total) * 100) : 0}%`
+                    }}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Students Table */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="font-bold text-slate-800 text-sm">
                     Student Result Sheets ({test.students.length} Papers)
@@ -606,8 +1106,26 @@ export default function TestAssessmentRoom() {
                   </p>
                 </div>
 
-                <div className="text-xs text-slate-500 font-semibold">
-                  Exam Total: <span className="text-slate-800 font-bold">{test.totalMarks} Marks</span>
+                <div className="flex items-center gap-3">
+                  {test.students.some((s) => (s.status === 'submitted' || s.score === 'Pending') && s.submissionFile) && (
+                    <button
+                      onClick={handleGradeAllPending}
+                      disabled={Boolean(gradingJob?.running)}
+                      className="inline-flex items-center gap-1.5 bg-primary-600 hover:bg-primary-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl disabled:opacity-50"
+                    >
+                      <Sparkles size={13} />
+                      Grade All Pending (
+                      {
+                        test.students.filter(
+                          (s) => (s.status === 'submitted' || s.score === 'Pending') && s.submissionFile
+                        ).length
+                      }
+                      )
+                    </button>
+                  )}
+                  <div className="text-xs text-slate-500 font-semibold">
+                    Exam Total: <span className="text-slate-800 font-bold">{test.totalMarks} Marks</span>
+                  </div>
                 </div>
               </div>
 
@@ -651,12 +1169,24 @@ export default function TestAssessmentRoom() {
                                 </button>
                               </div>
                             ) : (
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-slate-700">{student.phone}</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className={`font-mono ${student.phone ? 'text-slate-700' : 'text-slate-400 italic'}`}>
+                                  {student.phone || 'Not on sheet'}
+                                </span>
+                                {student.phoneStatus === 'mismatch' && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                    Check!
+                                  </span>
+                                )}
+                                {(!student.phone || student.phoneStatus === 'missing') && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700">
+                                    Missing
+                                  </span>
+                                )}
                                 <button
                                   onClick={() => {
                                     setEditingStudentId(student.id)
-                                    setEditPhoneValue(student.phone)
+                                    setEditPhoneValue(student.phone || '')
                                   }}
                                   className="text-slate-400 hover:text-slate-700 p-0.5"
                                   title="Edit phone number"
@@ -667,25 +1197,115 @@ export default function TestAssessmentRoom() {
                             )}
                           </td>
                           <td className="py-3 px-4 text-center">
-                            <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-blue-50 text-blue-700 border border-blue-200">
-                              {student.score}
-                            </span>
+                            {editingScoreId === student.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <input
+                                  type="text"
+                                  value={editScoreValue}
+                                  onChange={(e) => setEditScoreValue(e.target.value)}
+                                  placeholder={`0-${test.totalMarks}`}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') handleSaveScore(student.id)
+                                    if (e.key === 'Escape') setEditingScoreId(null)
+                                  }}
+                                  className="w-20 border border-slate-300 rounded px-2 py-0.5 text-xs text-center outline-none focus:ring-1 focus:ring-primary-500"
+                                  autoFocus
+                                />
+                                <button
+                                  onClick={() => handleSaveScore(student.id)}
+                                  className="text-emerald-600 hover:text-emerald-700 p-0.5"
+                                  title="Save score"
+                                >
+                                  <Save size={13} />
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center gap-1">
+                                {student.status === 'submitted' || student.score === 'Pending' ? (
+                                  <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                    Pending
+                                  </span>
+                                ) : (
+                                  <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-blue-50 text-blue-700 border border-blue-200">
+                                    {student.score}
+                                  </span>
+                                )}
+                                {student.scoreOverridden && (
+                                  <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-purple-100 text-purple-800" title="Manually adjusted by teacher">
+                                    Edited
+                                  </span>
+                                )}
+                                <button
+                                  onClick={() => {
+                                    setEditingScoreId(student.id)
+                                    setEditScoreValue(
+                                      student.score && student.score !== 'Pending'
+                                        ? student.score.split('/')[0]
+                                        : ''
+                                    )
+                                  }}
+                                  className="text-slate-400 hover:text-slate-700 p-0.5"
+                                  title="Override score manually"
+                                >
+                                  <Edit2 size={11} />
+                                </button>
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-center">
-                            <a
-                              href={student.pdfUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-xs font-bold text-primary-600 hover:text-primary-700 bg-primary-50 hover:bg-primary-100 px-2.5 py-1 rounded-lg transition-colors"
-                            >
-                              <Eye size={12} /> View PDF
-                            </a>
+                            <div className="flex flex-wrap items-center justify-center gap-1.5">
+                              {student.status === 'submitted' || !student.pdfUrl ? (
+                                <button
+                                  onClick={() => handleGradeSingleSubmitted(student.id)}
+                                  disabled={gradingStudentId === student.id}
+                                  className="inline-flex items-center gap-1 text-xs font-bold text-white bg-primary-600 hover:bg-primary-700 px-3 py-1.5 rounded-lg disabled:opacity-50"
+                                >
+                                  <Sparkles size={12} className={gradingStudentId === student.id ? 'animate-spin' : ''} />
+                                  {gradingStudentId === student.id ? 'Grading...' : 'Grade Now'}
+                                </button>
+                              ) : (
+                                <a
+                                  href={student.pdfUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-xs font-bold text-primary-600 hover:text-primary-700 bg-primary-50 hover:bg-primary-100 px-2.5 py-1 rounded-lg transition-colors"
+                                >
+                                  <Eye size={12} /> Result
+                                </a>
+                              )}
+                              {student.submissionFile && (
+                                <a
+                                  href={`/api/teacher/tests/${testId}/submissions/${student.id}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded-lg transition-colors"
+                                  title="Inspect raw uploaded answer sheet"
+                                >
+                                  <FileText size={11} /> Raw
+                                </a>
+                              )}
+                            </div>
                           </td>
                           <td className="py-3 px-4 text-center">
                             <div className="flex items-center justify-center gap-2">
                               {student.whatsappStatus === 'sent' ? (
                                 <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
                                   <Check size={12} /> Sent
+                                </span>
+                              ) : student.whatsappStatus === 'sending' ? (
+                                <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
+                                  <RefreshCw size={11} className="animate-spin" /> Sending
+                                </span>
+                              ) : student.whatsappStatus === 'failed' ? (
+                                <span
+                                  className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200"
+                                  title={student.whatsappError || 'Failed'}
+                                >
+                                  <AlertCircle size={12} /> Failed
+                                </span>
+                              ) : !student.phone || student.whatsappStatus === 'missing_phone' ? (
+                                <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
+                                  No Phone
                                 </span>
                               ) : (
                                 <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md">
@@ -694,11 +1314,28 @@ export default function TestAssessmentRoom() {
                               )}
 
                               <button
-                                onClick={() => openWhatsAppDirect(student)}
-                                className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-100/70 hover:bg-emerald-200/80 px-2.5 py-1 rounded-lg transition-all"
-                                title="Send directly to student WhatsApp"
+                                onClick={() => handleSendPdfViaBot(student)}
+                                disabled={!student.phone || !student.pdfUrl || sendingStudentId === student.id}
+                                className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-100/70 hover:bg-emerald-200/80 px-2.5 py-1 rounded-lg transition-all disabled:opacity-40"
+                                title="Auto-send Result PDF attachment via WhatsApp Bot"
                               >
-                                <Send size={11} /> Send
+                                <Send size={11} />
+                                {sendingStudentId === student.id ? 'Sending...' : 'Send PDF'}
+                              </button>
+                              <button
+                                onClick={() => openWhatsAppManualFallback(student)}
+                                disabled={!student.phone || !student.pdfUrl}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-700 px-1.5 py-1 rounded-md hover:bg-slate-100 disabled:opacity-40"
+                                title="Open manual wa.me link"
+                              >
+                                <ExternalLink size={11} />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteStudent(student)}
+                                className="inline-flex items-center text-rose-500 hover:text-rose-700 p-1 rounded-md hover:bg-rose-50"
+                                title="Remove student row"
+                              >
+                                <Trash2 size={12} />
                               </button>
                             </div>
                           </td>
@@ -710,6 +1347,72 @@ export default function TestAssessmentRoom() {
               </div>
             </div>
 
+          </div>
+        )}
+
+        {/* WHATSAPP QR CONNECT MODAL */}
+        {isQrModalOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 text-center">
+              <h3 className="text-lg font-extrabold text-slate-900 mb-1">
+                Connect Matrix WhatsApp Bot
+              </h3>
+              <p className="text-xs text-slate-500 mb-4">
+                Scan once with the coaching office WhatsApp number (Linked Devices). Session saves locally.
+              </p>
+
+              {waStatus.status === 'connected' ? (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-5 mb-5">
+                  <CheckCircle2 size={36} className="text-emerald-600 mx-auto mb-2" />
+                  <p className="text-sm font-bold text-emerald-900">
+                    Connected: {waStatus.connectedName || 'Matrix Office'}
+                  </p>
+                  <p className="text-xs font-mono text-emerald-700 mt-1">
+                    {waStatus.connectedPhone}
+                  </p>
+                </div>
+              ) : waStatus.qrDataUrl ? (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-4 inline-block">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={waStatus.qrDataUrl}
+                    alt="WhatsApp Web QR Code"
+                    className="w-56 h-56 mx-auto rounded-lg"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-2">
+                    WhatsApp -&gt; Settings -&gt; Linked Devices -&gt; Link a Device
+                  </p>
+                </div>
+              ) : (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-8 mb-4">
+                  <RefreshCw size={28} className="animate-spin text-primary-600 mx-auto mb-2" />
+                  <p className="text-xs font-semibold text-slate-600">
+                    Starting WhatsApp Web socket &amp; generating QR...
+                  </p>
+                </div>
+              )}
+
+              {waStatus.lastError && (
+                <p className="text-xs text-rose-600 font-medium mb-3">{waStatus.lastError}</p>
+              )}
+
+              <div className="flex items-center justify-center gap-2">
+                {waStatus.status === 'connected' && (
+                  <button
+                    onClick={handleLogoutWhatsApp}
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200"
+                  >
+                    Disconnect / Unlink
+                  </button>
+                )}
+                <button
+                  onClick={() => setIsQrModalOpen(false)}
+                  className="px-5 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white hover:bg-slate-800"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
           </div>
         )}
 

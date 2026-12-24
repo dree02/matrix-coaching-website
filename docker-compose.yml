@@ -1,0 +1,13 @@
+services:
+  matrix-portal:
+    build: .
+    container_name: matrix-academy-portal
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./public/tests:/app/public/tests
+      - ./scripts/api_keys.txt:/app/scripts/api_keys.txt:ro
