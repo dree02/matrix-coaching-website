@@ -25,13 +25,19 @@ const OTP_TTL_MS = 5 * 60 * 1000
 const OTP_COOLDOWN_MS = 45 * 1000
 const OTP_MAX_ATTEMPTS = 5
 
+function isHttpsRequest(req: Request): boolean {
+  const forwardedProto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase()
+  if (forwardedProto) return forwardedProto === 'https'
+  return req.url.startsWith('https://')
+}
+
 function setSessionCookie(res: NextResponse, req: Request, token: string, maxAgeSec: number) {
   res.cookies.set({
     name: TEACHER_COOKIE_NAME,
     value: token,
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production' && req.url.startsWith('https://'),
+    secure: process.env.NODE_ENV === 'production' && isHttpsRequest(req),
     path: '/',
     maxAge: maxAgeSec
   })
@@ -268,7 +274,7 @@ export async function POST(req: Request) {
   return NextResponse.json({ error: 'Unsupported auth action.' }, { status: 400 })
 }
 
-export async function DELETE() {
+export async function DELETE(req: Request) {
   const cookieVal = cookies().get(TEACHER_COOKIE_NAME)?.value
   deleteSessionByRawToken(cookieVal)
   const res = NextResponse.json({ success: true, authenticated: false })
@@ -276,6 +282,8 @@ export async function DELETE() {
     name: TEACHER_COOKIE_NAME,
     value: '',
     httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production' && isHttpsRequest(req),
     path: '/',
     maxAge: 0
   })
