@@ -1,12 +1,15 @@
 import { NextResponse } from 'next/server'
 import fs from 'fs'
 import path from 'path'
+import { requirePermission } from '@/lib/session'
 
 const dataDir = path.join(process.cwd(), 'data', 'tests')
 
 export async function PUT(req: Request, { params }: { params: { id: string } }) {
   try {
     const { id } = params
+    const auth = await requirePermission('edit_key', 'test', id)
+    if (auth.errorResponse) return auth.errorResponse
     const body = await req.json()
     const { answerKey, approved } = body
 

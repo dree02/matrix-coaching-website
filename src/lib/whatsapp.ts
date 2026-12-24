@@ -314,6 +314,31 @@ export async function sendStudentPdfViaWhatsApp(params: SendPdfParams): Promise<
   })
 }
 
+export async function sendOtpViaWhatsApp(
+  phone: string,
+  code: string,
+  purpose: 'login' | 'reset'
+): Promise<void> {
+  if (state.status !== 'connected' || !state.sock) {
+    throw new Error('WhatsApp bot is not connected.')
+  }
+  const digits = normalizeWhatsAppDigits(phone)
+  if (!digits) {
+    throw new Error('Invalid 10-digit WhatsApp number.')
+  }
+  const [lookup] = (await state.sock.onWhatsApp(digits)) || []
+  if (!lookup?.exists) {
+    throw new Error(`+${digits} is not registered on WhatsApp.`)
+  }
+  const targetJid = lookup.jid || `${digits}@s.whatsapp.net`
+  const label = purpose === 'reset' ? 'Password Reset' : 'Login'
+  const text =
+    `Matrix Academy Teacher Portal — ${label} OTP\n\n` +
+    `Your verification code is: *${code}*\n` +
+    `Valid for 5 minutes. Do not share this code with anyone.`
+  await state.sock.sendMessage(targetJid, { text })
+}
+
 function updateStudentStatusInMeta(
   metaPath: string,
   studentId: string,

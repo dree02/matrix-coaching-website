@@ -30,6 +30,7 @@ api_keys.txt
 scripts/api_keys.txt
 data/whatsapp-auth/
 data/whatsapp-auth.sqlite*
+data/matrix.sqlite*
 data/tests/*/submissions/
 public/tests/*/results/
 scripts/__pycache__/

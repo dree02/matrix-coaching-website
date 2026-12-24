@@ -5,11 +5,15 @@ import {
   hasSavedSession,
   logoutWhatsApp
 } from '@/lib/whatsapp'
+import { requirePermission, requireUser } from '@/lib/session'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
+  const auth = await requireUser()
+  if (auth.errorResponse) return auth.errorResponse
+
   try {
     const status = getWhatsAppStatus()
     if (status.status === 'disconnected' && !status.lastError && hasSavedSession()) {
@@ -23,6 +27,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const auth = await requirePermission('manage_whatsapp', 'organization', 'matrix')
+  if (auth.errorResponse) return auth.errorResponse
   try {
     const body = await req.json().catch(() => ({}))
     const action = body?.action

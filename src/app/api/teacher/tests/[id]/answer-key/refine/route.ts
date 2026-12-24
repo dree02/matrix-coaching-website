@@ -4,6 +4,7 @@ import path from 'path'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { resolvePythonPath } from '@/lib/python'
+import { requirePermission } from '@/lib/session'
 
 const execFileAsync = promisify(execFile)
 
@@ -13,6 +14,8 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   try {
     const { id } = params
+    const auth = await requirePermission('edit_key', 'test', id)
+    if (auth.errorResponse) return auth.errorResponse
     const body = await req.json().catch(() => ({}))
     const instruction = String(body?.instruction || '').trim()
 

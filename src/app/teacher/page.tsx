@@ -17,7 +17,8 @@ import {
   ArrowRight,
   TrendingUp,
   LogOut,
-  Trash2
+  Trash2,
+  ShieldCheck
 } from 'lucide-react'
 
 interface TestItem {
@@ -54,6 +55,12 @@ export default function TeacherPortal() {
   const [creating, setCreating] = useState(false)
   const [waBotConnected, setWaBotConnected] = useState(false)
   const [authRequired, setAuthRequired] = useState(false)
+  const [currentUser, setCurrentUser] = useState<{
+    name: string
+    phone: string
+    isAdmin: boolean
+    isDemoBypass?: boolean
+  } | null>(null)
 
   useEffect(() => {
     fetchTests()
@@ -67,6 +74,7 @@ export default function TeacherPortal() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.authRequired) setAuthRequired(true)
+        if (d?.user) setCurrentUser(d.user)
       })
       .catch(() => {})
   }, [])
@@ -168,7 +176,16 @@ export default function TeacherPortal() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {currentUser?.isAdmin && (
+              <Link
+                href="/teacher/admin"
+                className="inline-flex items-center justify-center gap-1.5 bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 font-bold px-4 py-2.5 rounded-xl text-sm transition-all"
+              >
+                <ShieldCheck size={16} />
+                <span>Admin Console</span>
+              </Link>
+            )}
             {authRequired && (
               <button
                 onClick={handleLogout}

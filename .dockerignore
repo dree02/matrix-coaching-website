@@ -10,5 +10,6 @@ scripts/api_keys.txt
 .env*.local
 data/whatsapp-auth
 data/whatsapp-auth.sqlite*
+data/matrix.sqlite*
 .DS_Store
 *.tsbuildinfo

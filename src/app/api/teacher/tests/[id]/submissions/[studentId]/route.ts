@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import fs from 'fs'
 import path from 'path'
+import { requirePermission } from '@/lib/session'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -12,6 +13,8 @@ export async function GET(
   try {
     const { id, studentId } = params
     const safeTestId = path.basename(id)
+    const auth = await requirePermission('view', 'test', safeTestId)
+    if (auth.errorResponse) return auth.errorResponse
     const metaPath = path.join(process.cwd(), 'data', 'tests', safeTestId, 'meta.json')
     if (!fs.existsSync(metaPath)) {
       return NextResponse.json({ error: 'Test not found.' }, { status: 404 })
