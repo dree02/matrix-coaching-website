@@ -7,6 +7,8 @@ import {
   sendStudentPdfViaWhatsApp,
   startBatchWhatsAppDispatch
 } from '@/lib/whatsapp'
+import { requirePermission } from '@/lib/session'
+import { logAudit } from '@/lib/db'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -14,6 +16,9 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   try {
     const { id } = params
+    const auth = await requirePermission('send_whatsapp', 'test', id)
+    if (auth.errorResponse) return auth.errorResponse
+
     const body = await req.json().catch(() => ({}))
     const waStatus = getWhatsAppStatus()
 
@@ -26,6 +31,13 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 
     if (body?.sendAll) {
       const result = startBatchWhatsAppDispatch(id, Boolean(body?.forceResend))
+      logAudit({
+        actorUserId: auth.user.id,
+        actorPhone: auth.user.phone,
+        action: 'whatsapp_batch_started',
+        target: `test:${id}`,
+        details: `forceResend=${Boolean(body?.forceResend)}`
+      })
       return NextResponse.json({ success: true, ...result })
     }
 

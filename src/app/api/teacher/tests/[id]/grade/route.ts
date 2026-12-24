@@ -9,6 +9,7 @@ import {
   getGradingStatus,
   type GradingJobItem
 } from '@/lib/grading-queue'
+import { requirePermission } from '@/lib/session'
 
 const execFileAsync = promisify(execFile)
 
@@ -16,12 +17,16 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function GET(_req: Request, { params }: { params: { id: string } }) {
+  const auth = await requirePermission('view', 'test', params.id)
+  if (auth.errorResponse) return auth.errorResponse
   return NextResponse.json({ job: getGradingStatus(params.id) })
 }
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   try {
     const { id } = params
+    const auth = await requirePermission('grade', 'test', id)
+    if (auth.errorResponse) return auth.errorResponse
     const dataTestDir = path.join(process.cwd(), 'data', 'tests', id)
     const submissionsDir = path.join(dataTestDir, 'submissions')
     const keyPath = path.join(dataTestDir, 'answer_key.json')

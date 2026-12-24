@@ -1,17 +1,27 @@
 import { NextResponse } from 'next/server'
 import fs from 'fs'
 import path from 'path'
+import { checkPermission, grantRelation } from '@/lib/rebac'
+import { requirePermission, requireUser } from '@/lib/session'
+import { logAudit } from '@/lib/db'
 
 const dataDir = path.join(process.cwd(), 'data', 'tests')
 const indexFile = path.join(dataDir, 'index.json')
 
 export async function GET() {
+  const auth = await requireUser()
+  if (auth.errorResponse) return auth.errorResponse
+
   try {
     if (!fs.existsSync(indexFile)) {
       return NextResponse.json({ tests: [] })
     }
     const data = fs.readFileSync(indexFile, 'utf-8')
-    const tests = JSON.parse(data)
+    const allTests = JSON.parse(data) as Array<{ id: string; branch?: string }>
+    const tests =
+      auth.user.isAdmin || auth.user.isDemoBypass
+        ? allTests
+        : allTests.filter((t) => checkPermission(auth.user.id, 'view', 'test', t.id, t.branch))
     return NextResponse.json({ tests })
   } catch (error) {
     console.error('Error reading tests:', error)
@@ -27,6 +37,9 @@ export async function POST(req: Request) {
     if (!title || !branch || !className || !subject) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
     }
+
+    const auth = await requirePermission('create_test', 'branch', branch)
+    if (auth.errorResponse) return auth.errorResponse
 
     const id = `${topic.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString().slice(-4)}`
     const newTest = {
@@ -63,6 +76,17 @@ export async function POST(req: Request) {
       students: []
     }
     fs.writeFileSync(path.join(testFolder, 'meta.json'), JSON.stringify(meta, null, 2))
+
+    if (!auth.user.isDemoBypass && auth.user.id !== 'passcode_admin') {
+      grantRelation('test', id, 'owner', auth.user.id)
+    }
+    logAudit({
+      actorUserId: auth.user.id,
+      actorPhone: auth.user.phone,
+      action: 'test_created',
+      target: `test:${id}`,
+      details: `${title} (${branch})`
+    })
 
     return NextResponse.json({ test: newTest })
   } catch (error) {

@@ -5,12 +5,15 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 
 import { resolvePythonPath } from '@/lib/python'
+import { requirePermission } from '@/lib/session'
 
 const execFileAsync = promisify(execFile)
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   try {
     const { id } = params
+    const auth = await requirePermission('edit_key', 'test', id)
+    if (auth.errorResponse) return auth.errorResponse
     const formData = await req.formData()
     const file = formData.get('file') as File | null
 
