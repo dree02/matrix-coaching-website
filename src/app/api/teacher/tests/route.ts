@@ -18,10 +18,14 @@ export async function GET() {
     }
     const data = fs.readFileSync(indexFile, 'utf-8')
     const allTests = JSON.parse(data) as Array<{ id: string; branch?: string }>
-    const tests =
-      auth.user.isAdmin || auth.user.isDemoBypass
-        ? allTests
-        : allTests.filter((t) => checkPermission(auth.user.id, 'view', 'test', t.id, t.branch))
+    const fullAccess = Boolean(auth.user.isAdmin || auth.user.isDemoBypass)
+    const tests = (fullAccess
+      ? allTests
+      : allTests.filter((t) => checkPermission(auth.user.id, 'view', 'test', t.id, t.branch))
+    ).map((t) => ({
+      ...t,
+      canDelete: fullAccess || checkPermission(auth.user.id, 'delete', 'test', t.id, t.branch)
+    }))
     return NextResponse.json({ tests })
   } catch (error) {
     console.error('Error reading tests:', error)
