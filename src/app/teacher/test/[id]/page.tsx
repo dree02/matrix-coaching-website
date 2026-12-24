@@ -98,11 +98,33 @@ interface TestDetails {
   students: Student[]
 }
 
+interface TestPermissions {
+  view: boolean
+  grade: boolean
+  editScore: boolean
+  editKey: boolean
+  toggleUploads: boolean
+  sendWhatsapp: boolean
+  delete: boolean
+}
+
+const DEFAULT_PERMS: TestPermissions = {
+  view: true,
+  grade: false,
+  editScore: false,
+  editKey: false,
+  toggleUploads: false,
+  sendWhatsapp: false,
+  delete: false
+}
+
 export default function TestAssessmentRoom() {
   const params = useParams()
   const testId = params?.id as string
 
   const [test, setTest] = useState<TestDetails | null>(null)
+  const [permissions, setPermissions] = useState<TestPermissions>(DEFAULT_PERMS)
+  const [isOrgAdmin, setIsOrgAdmin] = useState(false)
   const [answerKey, setAnswerKey] = useState<AnswerKeyItem[]>([])
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState<'key' | 'upload' | 'results'>('results')
@@ -328,6 +350,12 @@ export default function TestAssessmentRoom() {
       loadTest()
       fetchWaStatus()
       fetchGradingStatus()
+      fetch('/api/teacher/auth', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          setIsOrgAdmin(Boolean(d?.user?.isAdmin || d?.user?.isDemoBypass))
+        })
+        .catch(() => {})
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [testId])
@@ -372,6 +400,9 @@ export default function TestAssessmentRoom() {
       setLoading(true)
       const res = await fetch(`/api/teacher/tests/${testId}`)
       const data = await res.json()
+      if (data.permissions) {
+        setPermissions(data.permissions)
+      }
       if (data.test) {
         setTest(data.test)
         if (data.test.students && data.test.students.length > 0) {
@@ -406,6 +437,9 @@ export default function TestAssessmentRoom() {
         setNotice({ type: 'error', message: data.error || 'Invalid mobile number' })
         return
       }
+      if (data.permissions) {
+        setPermissions(data.permissions)
+      }
       if (data.test) {
         setTest(data.test)
       }
@@ -429,6 +463,9 @@ export default function TestAssessmentRoom() {
       if (!res.ok) {
         setNotice({ type: 'error', message: data.error || 'Invalid score value' })
         return
+      }
+      if (data.permissions) {
+        setPermissions(data.permissions)
       }
       if (data.test) {
         setTest(data.test)
@@ -671,6 +708,11 @@ export default function TestAssessmentRoom() {
                 <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
                   <CheckCircle2 size={12} /> {test.students.length} Graded Papers
                 </span>
+                {!permissions.grade && !permissions.editScore && !permissions.editKey && !permissions.sendWhatsapp && (
+                  <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                    View Only
+                  </span>
+                )}
               </div>
               <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
                 {test.title}
@@ -702,29 +744,33 @@ export default function TestAssessmentRoom() {
                   <ExternalLink size={14} /> Answer Key PDF
                 </a>
               )}
-              <button
-                onClick={handleConnectWhatsApp}
-                className={`inline-flex items-center gap-1.5 font-bold px-3.5 py-2 rounded-xl text-xs border transition-all ${
-                  waStatus.status === 'connected'
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                    : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                }`}
-              >
-                <Phone size={13} />
-                {waStatus.status === 'connected'
-                  ? `Bot Connected (${waStatus.connectedPhone || 'Online'})`
-                  : 'Connect WhatsApp Bot'}
-              </button>
-              <button
-                onClick={() => handleSendAllWhatsApp(false)}
-                disabled={Boolean(waStatus.batch?.running)}
-                className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-sm transition-all disabled:opacity-50"
-              >
-                <MessageSquare size={14} />
-                {waStatus.batch?.running && waStatus.batch?.testId === testId
-                  ? `Sending PDFs (${waStatus.batch.completed}/${waStatus.batch.total})...`
-                  : 'Auto-Send All PDFs (₹0)'}
-              </button>
+              {isOrgAdmin && (
+                <button
+                  onClick={handleConnectWhatsApp}
+                  className={`inline-flex items-center gap-1.5 font-bold px-3.5 py-2 rounded-xl text-xs border transition-all ${
+                    waStatus.status === 'connected'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                      : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                  }`}
+                >
+                  <Phone size={13} />
+                  {waStatus.status === 'connected'
+                    ? `Bot Connected (${waStatus.connectedPhone || 'Online'})`
+                    : 'Connect WhatsApp Bot'}
+                </button>
+              )}
+              {permissions.sendWhatsapp && (
+                <button
+                  onClick={() => handleSendAllWhatsApp(false)}
+                  disabled={Boolean(waStatus.batch?.running)}
+                  className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-sm transition-all disabled:opacity-50"
+                >
+                  <MessageSquare size={14} />
+                  {waStatus.batch?.running && waStatus.batch?.testId === testId
+                    ? `Sending PDFs (${waStatus.batch.completed}/${waStatus.batch.total})...`
+                    : 'Auto-Send All PDFs (₹0)'}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -797,7 +843,7 @@ export default function TestAssessmentRoom() {
                       Generating step-by-step solutions and marks allocation...
                     </p>
                   </div>
-                ) : (
+                ) : permissions.editKey ? (
                   <label className="inline-flex items-center gap-2 bg-primary-600 hover:bg-primary-700 text-white font-bold text-xs px-5 py-3 rounded-xl cursor-pointer shadow-sm transition-all">
                     <Upload size={16} /> Choose Question Paper (.pdf)
                     <input
@@ -807,11 +853,16 @@ export default function TestAssessmentRoom() {
                       onChange={handleUploadQuestionPaper}
                     />
                   </label>
+                ) : (
+                  <p className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 inline-block">
+                    Only the test owner or admin can upload the question paper.
+                  </p>
                 )}
               </div>
             ) : (
               <>
                 {/* Back & Forth AI refinement prompt box */}
+                {permissions.editKey && (
             <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200/80 p-5 rounded-2xl">
               <div className="flex items-center gap-2 mb-2">
                 <Sparkles size={18} className="text-primary-600" />
@@ -846,6 +897,7 @@ export default function TestAssessmentRoom() {
                 </button>
               </div>
             </div>
+                )}
 
             {/* Answer Key Table */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -859,20 +911,26 @@ export default function TestAssessmentRoom() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setEditingKey(!editingKey)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700"
-                  >
-                    <Edit2 size={13} /> {editingKey ? 'Done Editing' : 'Edit Cells'}
-                  </button>
-                  <button
-                    onClick={handleApproveKey}
-                    className="inline-flex items-center gap-1 text-xs font-bold px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
-                  >
-                    <CheckCircle2 size={13} /> {keyApproved ? 'Key Approved ✅' : 'Approve & Lock Key'}
-                  </button>
-                </div>
+                {permissions.editKey ? (
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setEditingKey(!editingKey)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700"
+                    >
+                      <Edit2 size={13} /> {editingKey ? 'Done Editing' : 'Edit Cells'}
+                    </button>
+                    <button
+                      onClick={handleApproveKey}
+                      className="inline-flex items-center gap-1 text-xs font-bold px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+                    >
+                      <CheckCircle2 size={13} /> {keyApproved ? 'Key Approved ✅' : 'Approve & Lock Key'}
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-[11px] font-semibold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg">
+                    View Only Key
+                  </span>
+                )}
               </div>
 
               <div className="overflow-x-auto">
@@ -973,21 +1031,24 @@ export default function TestAssessmentRoom() {
                 >
                   <ExternalLink size={13} /> Open
                 </a>
-                <button
-                  type="button"
-                  onClick={handleToggleSubmissions}
-                  className={`inline-flex items-center gap-1.5 font-bold text-xs px-3.5 py-2 rounded-xl ${
-                    test.submissionsOpen === false
-                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                      : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
-                  }`}
-                >
-                  {test.submissionsOpen === false ? <Unlock size={13} /> : <Lock size={13} />}
-                  {test.submissionsOpen === false ? 'Re-open' : 'Close Uploads'}
-                </button>
+                {permissions.toggleUploads && (
+                  <button
+                    type="button"
+                    onClick={handleToggleSubmissions}
+                    className={`inline-flex items-center gap-1.5 font-bold text-xs px-3.5 py-2 rounded-xl ${
+                      test.submissionsOpen === false
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                    }`}
+                  >
+                    {test.submissionsOpen === false ? <Unlock size={13} /> : <Lock size={13} />}
+                    {test.submissionsOpen === false ? 'Re-open' : 'Close Uploads'}
+                  </button>
+                )}
               </div>
             </div>
 
+            {permissions.grade ? (
             <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm space-y-5">
               <div className="text-center">
                 <div className="inline-flex p-3 bg-primary-50 text-primary-600 rounded-2xl mb-3">
@@ -1030,6 +1091,11 @@ export default function TestAssessmentRoom() {
                 </button>
               )}
             </div>
+            ) : (
+              <div className="bg-white p-6 rounded-2xl border border-slate-200 text-center text-xs text-slate-500">
+                View-only access: ask the test owner, a branch teacher, or admin to upload or grade answer sheets.
+              </div>
+            )}
           </div>
         )}
 
@@ -1055,12 +1121,14 @@ export default function TestAssessmentRoom() {
                 </div>
               </div>
 
-              <button
-                onClick={handleConnectWhatsApp}
-                className="text-xs font-bold bg-white text-emerald-800 border border-emerald-300 hover:bg-emerald-100 px-3 py-1.5 rounded-lg whitespace-nowrap shadow-2xs transition-colors"
-              >
-                {waStatus.status === 'connected' ? 'Bot Status' : 'Scan QR to Connect'}
-              </button>
+              {isOrgAdmin && (
+                <button
+                  onClick={handleConnectWhatsApp}
+                  className="text-xs font-bold bg-white text-emerald-800 border border-emerald-300 hover:bg-emerald-100 px-3 py-1.5 rounded-lg whitespace-nowrap shadow-2xs transition-colors"
+                >
+                  {waStatus.status === 'connected' ? 'Bot Status' : 'Scan QR to Connect'}
+                </button>
+              )}
             </div>
 
             {/* Live Background Grading Progress Banner */}
@@ -1107,7 +1175,7 @@ export default function TestAssessmentRoom() {
                 </div>
 
                 <div className="flex items-center gap-3">
-                  {test.students.some((s) => (s.status === 'submitted' || s.score === 'Pending') && s.submissionFile) && (
+                  {permissions.grade && test.students.some((s) => (s.status === 'submitted' || s.score === 'Pending') && s.submissionFile) && (
                     <button
                       onClick={handleGradeAllPending}
                       disabled={Boolean(gradingJob?.running)}
@@ -1183,16 +1251,18 @@ export default function TestAssessmentRoom() {
                                     Missing
                                   </span>
                                 )}
-                                <button
-                                  onClick={() => {
-                                    setEditingStudentId(student.id)
-                                    setEditPhoneValue(student.phone || '')
-                                  }}
-                                  className="text-slate-400 hover:text-slate-700 p-0.5"
-                                  title="Edit phone number"
-                                >
-                                  <Edit2 size={12} />
-                                </button>
+                                {permissions.grade && (
+                                  <button
+                                    onClick={() => {
+                                      setEditingStudentId(student.id)
+                                      setEditPhoneValue(student.phone || '')
+                                    }}
+                                    className="text-slate-400 hover:text-slate-700 p-0.5"
+                                    title="Edit phone number"
+                                  >
+                                    <Edit2 size={12} />
+                                  </button>
+                                )}
                               </div>
                             )}
                           </td>
@@ -1235,34 +1305,40 @@ export default function TestAssessmentRoom() {
                                     Edited
                                   </span>
                                 )}
-                                <button
-                                  onClick={() => {
-                                    setEditingScoreId(student.id)
-                                    setEditScoreValue(
-                                      student.score && student.score !== 'Pending'
-                                        ? student.score.split('/')[0]
-                                        : ''
-                                    )
-                                  }}
-                                  className="text-slate-400 hover:text-slate-700 p-0.5"
-                                  title="Override score manually"
-                                >
-                                  <Edit2 size={11} />
-                                </button>
+                                {permissions.editScore && (
+                                  <button
+                                    onClick={() => {
+                                      setEditingScoreId(student.id)
+                                      setEditScoreValue(
+                                        student.score && student.score !== 'Pending'
+                                          ? student.score.split('/')[0]
+                                          : ''
+                                      )
+                                    }}
+                                    className="text-slate-400 hover:text-slate-700 p-0.5"
+                                    title="Override score manually"
+                                  >
+                                    <Edit2 size={11} />
+                                  </button>
+                                )}
                               </div>
                             )}
                           </td>
                           <td className="py-3 px-4 text-center">
                             <div className="flex flex-wrap items-center justify-center gap-1.5">
                               {student.status === 'submitted' || !student.pdfUrl ? (
-                                <button
-                                  onClick={() => handleGradeSingleSubmitted(student.id)}
-                                  disabled={gradingStudentId === student.id}
-                                  className="inline-flex items-center gap-1 text-xs font-bold text-white bg-primary-600 hover:bg-primary-700 px-3 py-1.5 rounded-lg disabled:opacity-50"
-                                >
-                                  <Sparkles size={12} className={gradingStudentId === student.id ? 'animate-spin' : ''} />
-                                  {gradingStudentId === student.id ? 'Grading...' : 'Grade Now'}
-                                </button>
+                                permissions.grade ? (
+                                  <button
+                                    onClick={() => handleGradeSingleSubmitted(student.id)}
+                                    disabled={gradingStudentId === student.id}
+                                    className="inline-flex items-center gap-1 text-xs font-bold text-white bg-primary-600 hover:bg-primary-700 px-3 py-1.5 rounded-lg disabled:opacity-50"
+                                  >
+                                    <Sparkles size={12} className={gradingStudentId === student.id ? 'animate-spin' : ''} />
+                                    {gradingStudentId === student.id ? 'Grading...' : 'Grade Now'}
+                                  </button>
+                                ) : (
+                                  <span className="text-[11px] text-slate-400 font-medium">Pending</span>
+                                )
                               ) : (
                                 <a
                                   href={student.pdfUrl}
@@ -1313,30 +1389,36 @@ export default function TestAssessmentRoom() {
                                 </span>
                               )}
 
-                              <button
-                                onClick={() => handleSendPdfViaBot(student)}
-                                disabled={!student.phone || !student.pdfUrl || sendingStudentId === student.id}
-                                className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-100/70 hover:bg-emerald-200/80 px-2.5 py-1 rounded-lg transition-all disabled:opacity-40"
-                                title="Auto-send Result PDF attachment via WhatsApp Bot"
-                              >
-                                <Send size={11} />
-                                {sendingStudentId === student.id ? 'Sending...' : 'Send PDF'}
-                              </button>
-                              <button
-                                onClick={() => openWhatsAppManualFallback(student)}
-                                disabled={!student.phone || !student.pdfUrl}
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-700 px-1.5 py-1 rounded-md hover:bg-slate-100 disabled:opacity-40"
-                                title="Open manual wa.me link"
-                              >
-                                <ExternalLink size={11} />
-                              </button>
-                              <button
-                                onClick={() => handleDeleteStudent(student)}
-                                className="inline-flex items-center text-rose-500 hover:text-rose-700 p-1 rounded-md hover:bg-rose-50"
-                                title="Remove student row"
-                              >
-                                <Trash2 size={12} />
-                              </button>
+                              {permissions.sendWhatsapp && (
+                                <>
+                                  <button
+                                    onClick={() => handleSendPdfViaBot(student)}
+                                    disabled={!student.phone || !student.pdfUrl || sendingStudentId === student.id}
+                                    className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-100/70 hover:bg-emerald-200/80 px-2.5 py-1 rounded-lg transition-all disabled:opacity-40"
+                                    title="Auto-send Result PDF attachment via WhatsApp Bot"
+                                  >
+                                    <Send size={11} />
+                                    {sendingStudentId === student.id ? 'Sending...' : 'Send PDF'}
+                                  </button>
+                                  <button
+                                    onClick={() => openWhatsAppManualFallback(student)}
+                                    disabled={!student.phone || !student.pdfUrl}
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-700 px-1.5 py-1 rounded-md hover:bg-slate-100 disabled:opacity-40"
+                                    title="Open manual wa.me link"
+                                  >
+                                    <ExternalLink size={11} />
+                                  </button>
+                                </>
+                              )}
+                              {permissions.grade && (
+                                <button
+                                  onClick={() => handleDeleteStudent(student)}
+                                  className="inline-flex items-center text-rose-500 hover:text-rose-700 p-1 rounded-md hover:bg-rose-50"
+                                  title="Remove student row"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
