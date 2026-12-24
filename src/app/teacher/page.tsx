@@ -15,7 +15,9 @@ import {
   Search,
   Filter,
   ArrowRight,
-  TrendingUp
+  TrendingUp,
+  LogOut,
+  Trash2
 } from 'lucide-react'
 
 interface TestItem {
@@ -51,6 +53,7 @@ export default function TeacherPortal() {
   })
   const [creating, setCreating] = useState(false)
   const [waBotConnected, setWaBotConnected] = useState(false)
+  const [authRequired, setAuthRequired] = useState(false)
 
   useEffect(() => {
     fetchTests()
@@ -60,7 +63,30 @@ export default function TeacherPortal() {
         if (d?.status === 'connected') setWaBotConnected(true)
       })
       .catch(() => {})
+    fetch('/api/teacher/auth', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.authRequired) setAuthRequired(true)
+      })
+      .catch(() => {})
   }, [])
+
+  const handleLogout = async () => {
+    await fetch('/api/teacher/auth', { method: 'DELETE' }).catch(() => {})
+    window.location.href = '/teacher/login'
+  }
+
+  const handleDeleteTest = async (testId: string, title: string) => {
+    if (!confirm(`Delete "${title}" and its files? This cannot be undone.`)) return
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}`, { method: 'DELETE' })
+      if (res.ok) {
+        fetchTests()
+      }
+    } catch (e) {
+      console.error('Failed deleting test:', e)
+    }
+  }
 
   const fetchTests = async () => {
     try {
@@ -142,13 +168,24 @@ export default function TeacherPortal() {
             </p>
           </div>
 
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="inline-flex items-center justify-center gap-2 bg-primary-600 hover:bg-primary-700 text-white font-semibold px-5 py-2.5 rounded-xl shadow-sm hover:shadow transition-all"
-          >
-            <Plus size={18} />
-            <span>Create New Assessment</span>
-          </button>
+          <div className="flex items-center gap-2.5">
+            {authRequired && (
+              <button
+                onClick={handleLogout}
+                className="inline-flex items-center justify-center gap-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold px-4 py-2.5 rounded-xl text-sm transition-all"
+              >
+                <LogOut size={16} />
+                <span>Logout</span>
+              </button>
+            )}
+            <button
+              onClick={() => setIsModalOpen(true)}
+              className="inline-flex items-center justify-center gap-2 bg-primary-600 hover:bg-primary-700 text-white font-semibold px-5 py-2.5 rounded-xl shadow-sm hover:shadow transition-all"
+            >
+              <Plus size={18} />
+              <span>Create New Assessment</span>
+            </button>
+          </div>
         </div>
 
         {/* Stats Row */}
@@ -300,22 +337,30 @@ export default function TeacherPortal() {
                     <span>{test.branch} Branch</span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 py-3 border-t border-slate-100 text-xs">
+                  <div className="grid grid-cols-3 gap-2 py-3 border-t border-slate-100 text-xs">
                     <div>
                       <p className="text-slate-400 font-medium">Students</p>
-                      <p className="text-slate-800 font-bold text-sm mt-0.5">{test.studentsCount} Papers</p>
+                      <p className="text-slate-800 font-bold text-sm mt-0.5">{test.studentsCount}</p>
                     </div>
                     <div>
-                      <p className="text-slate-400 font-medium">Total Marks</p>
-                      <p className="text-slate-800 font-bold text-sm mt-0.5">{test.totalMarks} Marks</p>
+                      <p className="text-slate-400 font-medium">Total</p>
+                      <p className="text-slate-800 font-bold text-sm mt-0.5">{test.totalMarks}M</p>
+                    </div>
+                    <div>
+                      <p className="text-slate-400 font-medium">Avg Score</p>
+                      <p className="text-slate-800 font-bold text-sm mt-0.5">{test.averageScore || 'Pending'}</p>
                     </div>
                   </div>
                 </div>
 
                 <div className="px-6 py-4 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between">
-                  <span className="text-xs text-slate-500 font-medium">
-                    {test.status === 'graded' ? 'All result sheets ready' : 'Marking room open'}
-                  </span>
+                  <button
+                    onClick={() => handleDeleteTest(test.id, test.title)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:text-rose-700 px-2 py-1 rounded-lg hover:bg-rose-50 transition-colors"
+                    title="Delete assessment"
+                  >
+                    <Trash2 size={13} /> Delete
+                  </button>
                   <Link
                     href={`/teacher/test/${test.id}`}
                     className="inline-flex items-center gap-1.5 text-primary-600 hover:text-primary-700 font-bold text-sm"

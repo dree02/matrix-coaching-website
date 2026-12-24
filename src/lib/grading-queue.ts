@@ -3,6 +3,7 @@ import path from 'path'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { resolvePythonPath } from '@/lib/python'
+import { syncTestInIndex } from '@/lib/test-stats'
 
 const execFileAsync = promisify(execFile)
 
@@ -36,16 +37,6 @@ const pending =
 
 export function getGradingStatus(testId: string): GradingJobState | null {
   return queues[testId] || null
-}
-
-function syncIndexCount(testId: string, studentsCount: number) {
-  const indexFile = path.join(process.cwd(), 'data', 'tests', 'index.json')
-  if (!fs.existsSync(indexFile)) return
-  const indexTests = JSON.parse(fs.readFileSync(indexFile, 'utf-8'))
-  const updatedIndex = indexTests.map((t: Record<string, unknown>) =>
-    t.id === testId ? { ...t, status: 'graded', studentsCount } : t
-  )
-  fs.writeFileSync(indexFile, JSON.stringify(updatedIndex, null, 2))
 }
 
 async function processQueue(testId: string) {
@@ -123,7 +114,12 @@ async function processQueue(testId: string) {
       meta.status = 'graded'
       meta.studentsCount = meta.students.length
       fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2))
-      syncIndexCount(testId, meta.studentsCount)
+      syncTestInIndex({
+        id: testId,
+        status: meta.status,
+        totalMarks: meta.totalMarks,
+        students: meta.students
+      })
       state.succeeded += 1
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unknown grading error'

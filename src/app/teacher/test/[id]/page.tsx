@@ -24,9 +24,11 @@ import {
   Copy,
   Lock,
   Unlock,
-  Link2
+  Link2,
+  Trash2
 } from 'lucide-react'
 import AnswerSheetPicker, { PhotoPageItem } from '@/components/upload/AnswerSheetPicker'
+import NoticeBanner, { NoticeState } from '@/components/ui/NoticeBanner'
 
 interface Student {
   id: string
@@ -34,6 +36,7 @@ interface Student {
   phone: string
   phoneStatus?: 'verified' | 'mismatch' | 'missing'
   score: string
+  scoreOverridden?: boolean
   totalMarks: number
   pdfUrl: string
   submissionFile?: string
@@ -110,9 +113,12 @@ export default function TestAssessmentRoom() {
   const [aiPrompt, setAiPrompt] = useState('')
   const [refiningKey, setRefiningKey] = useState(false)
 
-  // Edit student phone states
+  // Edit student phone / score / notice states
   const [editingStudentId, setEditingStudentId] = useState<string | null>(null)
   const [editPhoneValue, setEditPhoneValue] = useState('')
+  const [editingScoreId, setEditingScoreId] = useState<string | null>(null)
+  const [editScoreValue, setEditScoreValue] = useState('')
+  const [notice, setNotice] = useState<NoticeState | null>(null)
 
   // Upload & WhatsApp Bot states
   const [uploadMode, setUploadMode] = useState<'pdf' | 'camera'>('pdf')
@@ -159,13 +165,13 @@ export default function TestAssessmentRoom() {
             answerKeyPdfUrl: data.answerKeyPdfUrl
           })
         }
-        alert('Answer key generated successfully! Review the marking points below.')
+        setNotice({ type: 'success', message: 'Answer key generated successfully! Review marking points below.' })
       } else {
-        alert(data.error || 'Failed to generate answer key')
+        setNotice({ type: 'error', message: data.error || 'Failed to generate answer key' })
       }
     } catch (err: any) {
       console.error(err)
-      alert(err.message || 'Error uploading question paper')
+      setNotice({ type: 'error', message: err.message || 'Error uploading question paper' })
     } finally {
       setGeneratingKey(false)
     }
@@ -209,12 +215,13 @@ export default function TestAssessmentRoom() {
         setUploadPhotos([])
         setUploadFiles([])
         setActiveTab('results')
+        setNotice({ type: 'success', message: `Queued ${data.queuedCount || 1} paper(s) for AI grading.` })
       } else {
-        alert(data.error || 'Grading failed')
+        setNotice({ type: 'error', message: data.error || 'Grading failed' })
       }
     } catch (err: any) {
       console.error(err)
-      alert(err.message || 'Error during grading')
+      setNotice({ type: 'error', message: err.message || 'Error during grading' })
     } finally {
       setGradingInProgress(false)
     }
@@ -230,7 +237,7 @@ export default function TestAssessmentRoom() {
       })
       const data = await res.json()
       if (!res.ok || !data.success) {
-        alert(data.error || 'Failed to grade submission')
+        setNotice({ type: 'error', message: data.error || 'Failed to grade submission' })
         return
       }
       if (data.job) {
@@ -239,8 +246,9 @@ export default function TestAssessmentRoom() {
       if (test && data.students) {
         setTest({ ...test, students: data.students, studentsCount: data.students.length })
       }
+      setNotice({ type: 'info', message: 'Queued submission for AI grading.' })
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Error grading submission')
+      setNotice({ type: 'error', message: err instanceof Error ? err.message : 'Error grading submission' })
     } finally {
       setGradingStudentId(null)
     }
@@ -255,12 +263,13 @@ export default function TestAssessmentRoom() {
       })
       const data = await res.json()
       if (!res.ok || !data.success) {
-        alert(data.error || 'No pending submissions to grade')
+        setNotice({ type: 'error', message: data.error || 'No pending submissions to grade' })
         return
       }
       if (data.job) setGradingJob(data.job)
+      setNotice({ type: 'info', message: `Queued ${data.queuedCount} pending submission(s) for AI grading.` })
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Error queueing pending submissions')
+      setNotice({ type: 'error', message: err instanceof Error ? err.message : 'Error queueing pending submissions' })
     }
   }
 
@@ -394,15 +403,58 @@ export default function TestAssessmentRoom() {
       })
       const data = await res.json()
       if (!res.ok) {
-        alert(data.error || 'Invalid mobile number')
+        setNotice({ type: 'error', message: data.error || 'Invalid mobile number' })
         return
       }
       if (data.test) {
         setTest(data.test)
       }
       setEditingStudentId(null)
+      setNotice({ type: 'success', message: 'Student phone updated.' })
     } catch (e) {
       console.error('Failed saving phone:', e)
+    }
+  }
+
+  const handleSaveScore = async (studentId: string) => {
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentUpdate: { studentId, score: editScoreValue.trim() }
+        })
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setNotice({ type: 'error', message: data.error || 'Invalid score value' })
+        return
+      }
+      if (data.test) {
+        setTest(data.test)
+      }
+      setEditingScoreId(null)
+      setNotice({ type: 'success', message: 'Score override saved and test average updated.' })
+    } catch (e) {
+      console.error('Failed saving score:', e)
+    }
+  }
+
+  const handleDeleteStudent = async (student: Student) => {
+    if (!confirm(`Remove "${student.name}" from this test?`)) return
+    try {
+      const res = await fetch(`/api/teacher/tests/${testId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deleteStudentId: student.id })
+      })
+      const data = await res.json()
+      if (res.ok && data.test) {
+        setTest(data.test)
+        setNotice({ type: 'info', message: `Removed ${student.name}.` })
+      }
+    } catch (e) {
+      console.error('Failed deleting student:', e)
     }
   }
 
@@ -456,10 +508,12 @@ export default function TestAssessmentRoom() {
         setTest({ ...test, students: data.students })
       }
       if (!res.ok) {
-        alert(data.error || 'Failed to send PDF via WhatsApp')
+        setNotice({ type: 'error', message: data.error || 'Failed to send PDF via WhatsApp' })
+      } else {
+        setNotice({ type: 'success', message: `Sent PDF to ${student.name} (${student.phone}).` })
       }
     } catch (e: any) {
-      alert(e.message || 'Error sending WhatsApp PDF')
+      setNotice({ type: 'error', message: e.message || 'Error sending WhatsApp PDF' })
     } finally {
       setSendingStudentId(null)
     }
@@ -471,7 +525,7 @@ export default function TestAssessmentRoom() {
     if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1)
     if (digits.length === 10) digits = `91${digits}`
     if (!/^91[6-9]\d{9}$/.test(digits)) {
-      alert('Please enter a valid 10-digit Indian mobile number first.')
+      setNotice({ type: 'error', message: 'Please enter a valid 10-digit Indian mobile number first.' })
       return
     }
     const fullUrl = typeof window !== 'undefined' ? `${window.location.origin}${student.pdfUrl}` : student.pdfUrl
@@ -503,7 +557,7 @@ export default function TestAssessmentRoom() {
       })
       const data = await res.json()
       if (!res.ok) {
-        alert(data.error || 'Failed to start batch WhatsApp dispatch')
+        setNotice({ type: 'error', message: data.error || 'Failed to start batch WhatsApp dispatch' })
         return
       }
       if (data.alreadySentAll && !forceResend) {
@@ -513,8 +567,9 @@ export default function TestAssessmentRoom() {
         return
       }
       await fetchWaStatus()
+      setNotice({ type: 'info', message: 'Started auto PDF WhatsApp dispatch in background.' })
     } catch (err: any) {
-      alert(err.message || 'Error starting WhatsApp batch dispatch')
+      setNotice({ type: 'error', message: err.message || 'Error starting WhatsApp batch dispatch' })
     }
   }
 
@@ -546,7 +601,7 @@ export default function TestAssessmentRoom() {
       })
       const data = await res.json()
       if (!res.ok || !data.success) {
-        alert(data.error || 'Failed to refine answer key with AI')
+        setNotice({ type: 'error', message: data.error || 'Failed to refine answer key with AI' })
         return
       }
       setAnswerKey(data.answerKey)
@@ -555,10 +610,13 @@ export default function TestAssessmentRoom() {
       if (test && data.answerKeyPdfUrl) {
         setTest({ ...test, answerKeyPdfUrl: data.answerKeyPdfUrl })
       }
-      alert(`Marking scheme updated by ${data.model || 'Gemini'}. Review and click "Approve & Lock Key".`)
+      setNotice({
+        type: 'success',
+        message: `Marking scheme updated by ${data.model || 'Gemini'}. Review and click "Approve & Lock Key".`
+      })
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Error refining answer key'
-      alert(msg)
+      setNotice({ type: 'error', message: msg })
     } finally {
       setRefiningKey(false)
     }
@@ -589,7 +647,9 @@ export default function TestAssessmentRoom() {
   return (
     <div className="min-h-screen bg-slate-50 py-8">
       <div className="container mx-auto px-4 max-w-7xl">
-        
+        <div className="mb-4">
+          <NoticeBanner notice={notice} onClose={() => setNotice(null)} />
+        </div>
         {/* Back navigation & Header */}
         <div className="mb-6">
           <Link
@@ -1137,36 +1197,94 @@ export default function TestAssessmentRoom() {
                             )}
                           </td>
                           <td className="py-3 px-4 text-center">
-                            {student.status === 'submitted' || student.score === 'Pending' ? (
-                              <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                                Pending
-                              </span>
+                            {editingScoreId === student.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <input
+                                  type="text"
+                                  value={editScoreValue}
+                                  onChange={(e) => setEditScoreValue(e.target.value)}
+                                  placeholder={`0-${test.totalMarks}`}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') handleSaveScore(student.id)
+                                    if (e.key === 'Escape') setEditingScoreId(null)
+                                  }}
+                                  className="w-20 border border-slate-300 rounded px-2 py-0.5 text-xs text-center outline-none focus:ring-1 focus:ring-primary-500"
+                                  autoFocus
+                                />
+                                <button
+                                  onClick={() => handleSaveScore(student.id)}
+                                  className="text-emerald-600 hover:text-emerald-700 p-0.5"
+                                  title="Save score"
+                                >
+                                  <Save size={13} />
+                                </button>
+                              </div>
                             ) : (
-                              <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-blue-50 text-blue-700 border border-blue-200">
-                                {student.score}
-                              </span>
+                              <div className="inline-flex items-center gap-1">
+                                {student.status === 'submitted' || student.score === 'Pending' ? (
+                                  <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                    Pending
+                                  </span>
+                                ) : (
+                                  <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-blue-50 text-blue-700 border border-blue-200">
+                                    {student.score}
+                                  </span>
+                                )}
+                                {student.scoreOverridden && (
+                                  <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-purple-100 text-purple-800" title="Manually adjusted by teacher">
+                                    Edited
+                                  </span>
+                                )}
+                                <button
+                                  onClick={() => {
+                                    setEditingScoreId(student.id)
+                                    setEditScoreValue(
+                                      student.score && student.score !== 'Pending'
+                                        ? student.score.split('/')[0]
+                                        : ''
+                                    )
+                                  }}
+                                  className="text-slate-400 hover:text-slate-700 p-0.5"
+                                  title="Override score manually"
+                                >
+                                  <Edit2 size={11} />
+                                </button>
+                              </div>
                             )}
                           </td>
                           <td className="py-3 px-4 text-center">
-                            {student.status === 'submitted' || !student.pdfUrl ? (
-                              <button
-                                onClick={() => handleGradeSingleSubmitted(student.id)}
-                                disabled={gradingStudentId === student.id}
-                                className="inline-flex items-center gap-1 text-xs font-bold text-white bg-primary-600 hover:bg-primary-700 px-3 py-1.5 rounded-lg disabled:opacity-50"
-                              >
-                                <Sparkles size={12} className={gradingStudentId === student.id ? 'animate-spin' : ''} />
-                                {gradingStudentId === student.id ? 'Grading...' : 'Grade Now'}
-                              </button>
-                            ) : (
-                              <a
-                                href={student.pdfUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 text-xs font-bold text-primary-600 hover:text-primary-700 bg-primary-50 hover:bg-primary-100 px-2.5 py-1 rounded-lg transition-colors"
-                              >
-                                <Eye size={12} /> View PDF
-                              </a>
-                            )}
+                            <div className="flex flex-wrap items-center justify-center gap-1.5">
+                              {student.status === 'submitted' || !student.pdfUrl ? (
+                                <button
+                                  onClick={() => handleGradeSingleSubmitted(student.id)}
+                                  disabled={gradingStudentId === student.id}
+                                  className="inline-flex items-center gap-1 text-xs font-bold text-white bg-primary-600 hover:bg-primary-700 px-3 py-1.5 rounded-lg disabled:opacity-50"
+                                >
+                                  <Sparkles size={12} className={gradingStudentId === student.id ? 'animate-spin' : ''} />
+                                  {gradingStudentId === student.id ? 'Grading...' : 'Grade Now'}
+                                </button>
+                              ) : (
+                                <a
+                                  href={student.pdfUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-xs font-bold text-primary-600 hover:text-primary-700 bg-primary-50 hover:bg-primary-100 px-2.5 py-1 rounded-lg transition-colors"
+                                >
+                                  <Eye size={12} /> Result
+                                </a>
+                              )}
+                              {student.submissionFile && (
+                                <a
+                                  href={`/api/teacher/tests/${testId}/submissions/${student.id}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded-lg transition-colors"
+                                  title="Inspect raw uploaded answer sheet"
+                                >
+                                  <FileText size={11} /> Raw
+                                </a>
+                              )}
+                            </div>
                           </td>
                           <td className="py-3 px-4 text-center">
                             <div className="flex items-center justify-center gap-2">
@@ -1211,6 +1329,13 @@ export default function TestAssessmentRoom() {
                                 title="Open manual wa.me link"
                               >
                                 <ExternalLink size={11} />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteStudent(student)}
+                                className="inline-flex items-center text-rose-500 hover:text-rose-700 p-1 rounded-md hover:bg-rose-50"
+                                title="Remove student row"
+                              >
+                                <Trash2 size={12} />
                               </button>
                             </div>
                           </td>

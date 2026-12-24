@@ -30,6 +30,9 @@ api_keys.txt
 scripts/api_keys.txt
 data/whatsapp-auth/
 data/whatsapp-auth.sqlite*
+data/tests/*/submissions/
+public/tests/*/results/
+scripts/__pycache__/
 .wwebjs_auth/
 
 # Vercel

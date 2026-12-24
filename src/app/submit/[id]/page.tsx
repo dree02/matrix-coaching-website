@@ -15,6 +15,7 @@ import {
   User
 } from 'lucide-react'
 import AnswerSheetPicker, { PhotoPageItem } from '@/components/upload/AnswerSheetPicker'
+import NoticeBanner, { NoticeState } from '@/components/ui/NoticeBanner'
 
 interface PublicTestInfo {
   id: string
@@ -69,6 +70,7 @@ export default function StudentSubmitPage() {
 
   const [submitted, setSubmitted] = useState<ExistingSubmission | null>(null)
   const [editing, setEditing] = useState(false)
+  const [notice, setNotice] = useState<NoticeState | null>(null)
 
   const storageKey = `matrix_sub_${testId}`
 
@@ -119,16 +121,20 @@ export default function StudentSubmitPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setNotice(null)
     if (!studentName.trim()) {
-      alert('Please enter your full name.')
+      setNotice({ type: 'error', message: 'Please enter your full name.' })
       return
     }
     if (!digitsOk) {
-      alert('Please enter a valid 10-digit WhatsApp mobile number (not coaching center number).')
+      setNotice({ type: 'error', message: 'Please enter a valid 10-digit WhatsApp mobile number (not coaching center number).' })
       return
     }
     if (!hasNewFiles && !submitted) {
-      alert(mode === 'pdf' ? 'Please choose a PDF file.' : 'Please snap or add at least one photo.')
+      setNotice({
+        type: 'error',
+        message: mode === 'pdf' ? 'Please choose a PDF file.' : 'Please snap or add at least one photo.'
+      })
       return
     }
 
@@ -155,7 +161,7 @@ export default function StudentSubmitPage() {
       })
       const data = await res.json()
       if (!res.ok || !data.success) {
-        alert(data.error || 'Submission failed. Please try again.')
+        setNotice({ type: 'error', message: data.error || 'Submission failed. Please try again.' })
         return
       }
 
@@ -184,8 +190,12 @@ export default function StudentSubmitPage() {
       setPdfFile(null)
       setSubmitted(savedSub)
       setEditing(false)
+      setNotice({ type: 'success', message: 'Answer sheet saved! Review the preview below.' })
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Error uploading answer sheet.')
+      setNotice({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Error uploading answer sheet.'
+      })
     } finally {
       setSubmitting(false)
     }
@@ -229,6 +239,8 @@ export default function StudentSubmitPage() {
             {test.class} • {test.subject} • {test.branch} • Max Marks: <b>{test.totalMarks}</b>
           </p>
         </div>
+
+        <NoticeBanner notice={notice} onClose={() => setNotice(null)} />
 
         {/* Closed banner */}
         {!test.submissionsOpen && !submitted && (
