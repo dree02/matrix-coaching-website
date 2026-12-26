@@ -31,6 +31,7 @@ scripts/api_keys.txt
 data/whatsapp-auth/
 data/whatsapp-auth.sqlite*
 data/matrix.sqlite*
+data/.gemini_model_cache.json
 data/tests/*/submissions/
 public/tests/*/results/
 scripts/__pycache__/

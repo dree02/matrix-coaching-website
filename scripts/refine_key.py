@@ -7,13 +7,7 @@ from google.genai import types
 
 sys.path.insert(0, os.path.dirname(__file__))
 from generate_key import get_api_key_cycle, make_answer_key_pdf
-
-MODELS_PRIORITY = [
-    "gemini-3.1-flash-lite",
-    "gemini-3.1-flash-lite-preview",
-    "gemini-3-flash-preview",
-    "gemini-flash-lite-latest",
-]
+from model_selector import get_model_lists
 
 
 def _validate_key(data):
@@ -79,15 +73,15 @@ No extra text or markdown fences.
             last_err = e
             continue
 
-        for model_name in MODELS_PRIORITY:
+        for model_name in get_model_lists(api_key)["accurate"]:
             try:
+                cfg_args = {"response_mime_type": "application/json"}
+                if "3.5-flash-lite" not in model_name:
+                    cfg_args["temperature"] = 0.1
                 response = client.models.generate_content(
                     model=model_name,
                     contents=[prompt],
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        temperature=0.1,
-                    ),
+                    config=types.GenerateContentConfig(**cfg_args),
                 )
                 updated = _validate_key(json.loads(response.text))
                 with open(key_json_path, "w") as f:

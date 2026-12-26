@@ -17,8 +17,9 @@ from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
+sys.path.insert(0, os.path.dirname(__file__))
+from model_selector import get_schedule
 
-MODELS_PRIORITY = ["gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.8-flash"]
 BLACKLISTED_PHONES = {"9212355118", "9212355119"}
 
 
@@ -39,6 +40,7 @@ _key_lock = threading.Lock()
 _key_cycle = None
 _all_keys = []
 _key_cooldown = {}
+_model_cooldown = {}
 
 
 def init_key_cycle():
@@ -94,24 +96,30 @@ def parse_json_safe(text):
 def call_gemini_vision(parts, max_attempts=7, temp=0.1, fast_mode=False):
     """Call Gemini vision models with fast key rotation, retry visibility, and model fallback."""
     last_err = None
-    timeout_ms = 25000 if fast_mode else 40000
+    if fast_mode:
+        timeout_ms = 20000
+    else:
+        timeout_ms = 35000
     http_opts = types.HttpOptions(
         timeout=timeout_ms,
         retry_options=types.HttpRetryOptions(attempts=1),
     )
-    if fast_mode:
-        schedule = [("gemini-3.1-flash-lite", 7), ("gemini-3.1-flash-lite-preview", 7), ("gemini-flash-lite-latest", 2), ("gemini-3.5-flash-lite", 2)]
-    else:
-        schedule = [("gemini-3.1-flash-lite", 7), ("gemini-3.1-flash-lite-preview", 7), ("gemini-3-flash-preview", 3), ("gemini-3.5-flash-lite", 2)]
-    for model_name, tries in schedule:
+    seed_key = next_api_key("model-discovery")
+    schedule = get_schedule(seed_key, fast_mode=fast_mode)
+    # Try live schedule first; if all cooled down, fall back to full list without skipping
+    active_schedule = [(m, t) for m, t in schedule if _model_cooldown.get(m, 0) <= time.time()]
+    if not active_schedule:
+        active_schedule = schedule
+    for model_name, tries in active_schedule:
         for attempt_idx in range(tries):
             api_key = next_api_key(model_name)
             client = genai.Client(api_key=api_key, http_options=http_opts)
             try:
+                cfg = None if "3.5-flash-lite" in model_name else types.GenerateContentConfig(temperature=temp)
                 resp = client.models.generate_content(
                     model=model_name,
                     contents=parts,
-                    config=types.GenerateContentConfig(temperature=temp),
+                    config=cfg,
                 )
                 parsed = parse_json_safe(resp.text)
                 if parsed is not None:
@@ -125,6 +133,14 @@ def call_gemini_vision(parts, max_attempts=7, temp=0.1, fast_mode=False):
                 if "429" in err_str:
                     mark_key_cooldown(model_name, api_key, 300.0)
                     time.sleep(0.3)
+                elif "404" in err_str:
+                    with _key_lock:
+                        _model_cooldown[model_name] = time.time() + 3600.0
+                    break
+                elif "503" in err_str or "504" in err_str or "timed out" in err_str.lower():
+                    with _key_lock:
+                        _model_cooldown[model_name] = time.time() + 600.0
+                    break
                 else:
                     time.sleep(0.5)
     raise RuntimeError(f"All Gemini attempts failed: {last_err}")
