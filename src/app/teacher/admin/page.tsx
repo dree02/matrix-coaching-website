@@ -14,6 +14,7 @@ import {
   UserX
 } from 'lucide-react'
 import NoticeBanner, { NoticeState } from '@/components/ui/NoticeBanner'
+import PasswordInput from '@/components/ui/PasswordInput'
 
 interface AdminUser {
   id: string
@@ -362,11 +363,11 @@ export default function AdminConsolePage() {
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">Temp Password</label>
-                <input
-                  type="password"
+                <PasswordInput
                   required
                   minLength={6}
                   placeholder="Min 6 chars"
+                  autoComplete="new-password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-primary-500"
