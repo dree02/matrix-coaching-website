@@ -10,6 +10,9 @@ from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
+sys.path.insert(0, os.path.dirname(__file__))
+from model_selector import get_model_lists
+
 def get_api_key_cycle():
     keys_file = os.path.join(os.path.dirname(__file__), 'api_keys.txt')
     with open(keys_file, 'r') as f:
@@ -77,7 +80,8 @@ Return ONLY a JSON array with this exact structure:
 ]
 No other text. Just the JSON array.
 """
-            for model_name in ['gemini-3.1-flash-lite', 'gemini-3.1-flash-lite-preview', 'gemini-3-flash-preview', 'gemini-flash-lite-latest']:
+            models = get_model_lists(api_key)["accurate"]
+            for model_name in models:
                 try:
                     response = client.models.generate_content(
                         model=model_name,

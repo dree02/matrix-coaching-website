@@ -1,7 +1,6 @@
 FROM node:20-bookworm-slim
 
-ENV NODE_ENV=production \
-    PORT=3000 \
+ENV PORT=3000 \
     PYTHON_PATH=/app/.venv/bin/python
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -23,6 +22,8 @@ RUN npm ci
 
 COPY . .
 RUN npm run build
+
+ENV NODE_ENV=production
 
 EXPOSE 3000
 
